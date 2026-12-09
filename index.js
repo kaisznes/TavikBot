@@ -1873,11 +1873,9 @@ async function startBot() {
 
       // Privado desactivado
       if (!jid.endsWith('@g.us') && !config.PRIVATE_COMMANDS && !ownerHere) {
-        if (cmd.startsWith('/')) {
-          await sock.sendMessage(jid, { text: config.t('private_off') }, { quoted: msg })
-        }
         return
       }
+
 
       // Grupos: por defecto APAGADO. Solo responde si está en enabledGroups.
       // El dueño siempre puede usar comandos (p. ej. /boton).
