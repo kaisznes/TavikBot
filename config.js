@@ -17,6 +17,8 @@ const WINDOW_MS = 2 * 60 * 1000
 
 let packName = 'TavikBot'
 let packAuthor = ''
+/** Nombre visible en menús y mensajes de WhatsApp (no en terminal interna). */
+let botDisplayName = 'TAVIK BOT'
 
 let ANNOUNCE_JID = ''
 let ANNOUNCE_OFFLINE = true
@@ -126,6 +128,8 @@ function loadSettings() {
     if (typeof pn === 'string') packName = pn
     const pa = pick(data, 'packAuthor')
     if (typeof pa === 'string') packAuthor = pa
+    const bdn = pick(data, 'botDisplayName', 'BOT_DISPLAY_NAME')
+    if (typeof bdn === 'string' && bdn.trim()) botDisplayName = bdn.trim().slice(0, 48)
 
     const aj = pick(data, 'ANNOUNCE_JID', 'announceJid')
     if (typeof aj === 'string') ANNOUNCE_JID = aj
@@ -176,6 +180,7 @@ function saveSettings() {
       LIMIT_ENABLED,
       packName,
       packAuthor,
+      botDisplayName,
       ANNOUNCE_JID,
       ANNOUNCE_OFFLINE,
       ANNOUNCE_ONLINE,
@@ -211,6 +216,8 @@ module.exports = {
   set packName(v) { packName = v },
   get packAuthor() { return packAuthor },
   set packAuthor(v) { packAuthor = v },
+  get botDisplayName() { return botDisplayName },
+  set botDisplayName(v) { botDisplayName = String(v || 'TAVIK BOT').trim().slice(0, 48) || 'TAVIK BOT' },
   get ANNOUNCE_JID() { return ANNOUNCE_JID },
   set ANNOUNCE_JID(v) { ANNOUNCE_JID = v },
   get ANNOUNCE_OFFLINE() { return ANNOUNCE_OFFLINE },

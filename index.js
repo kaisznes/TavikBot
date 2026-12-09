@@ -131,7 +131,12 @@ function runPythonTask(payload) {
 }
 
 async function pythonMenu(kind, category = '') {
-  return runPythonTask({ command: 'menu', kind, category })
+  return runPythonTask({
+    command: 'menu',
+    kind,
+    category,
+    bot_name: config.botDisplayName || 'TAVIK BOT'
+  })
 }
 
 let isStarting = false
@@ -943,27 +948,20 @@ async function extractAudioFromVideo(videoBuffer, maxSeconds) {
   fs.writeFileSync(entrada, videoBuffer)
   const t = Math.max(1, Math.min(Number(maxSeconds) || config.STICKER_DURATION, 15))
   try {
-    // Flags orientados a máxima compatibilidad con audio de stickers de WhatsApp
-    // (mono, 48 kHz, Opus, bitrate moderado, application audio/voip)
     await runFfmpeg([
       '-y', '-i', entrada,
       '-vn', '-map', '0:a:0?',
       '-t', String(t),
-      '-c:a', 'libopus',
-      '-b:a', '48k',
-      '-ac', '1',
-      '-ar', '48000',
+      '-c:a', 'libopus', '-b:a', '48k',
+      '-ac', '1', '-ar', '48000',
       '-application', 'audio',
-      '-frame_duration', '20',
       '-map_metadata', '-1',
-      '-f', 'ogg',
       salida
     ], 60000)
     if (!fs.existsSync(salida)) return null
     const audio = fs.readFileSync(salida)
     safeUnlink(entrada, salida)
     if (!audio || audio.length < 512) return null
-    // Usar la duración solicitada (el audio se truncó a t segundos)
     return { audio, seconds: t }
   } catch (e) {
     safeUnlink(entrada, salida)
@@ -1132,7 +1130,7 @@ async function sendSoundSticker(sock, jid, { sticker, audio, seconds, waveform }
     return built
   } catch (e) {
     console.error('[sendSoundSticker] nativo falló, fallback sticker+audio:', e.message || e)
-    // Fallback: sticker + nota de voz por separado (para que el usuario no se quede sin nada)
+    // Fallback: sticker + nota de voz por separado
     const stickerMsg = await sock.sendMessage(jid, { sticker }, options)
     try {
       await sock.sendMessage(jid, {
@@ -1141,15 +1139,7 @@ async function sendSoundSticker(sock, jid, { sticker, audio, seconds, waveform }
         ptt: true,
         seconds: Math.max(1, Math.round(seconds || 1))
       }, options)
-      // Avisar que se usó el modo de compatibilidad
-      try {
-        await sock.sendMessage(jid, {
-          text: 'ⓘ Sticker con audio enviado en modo compatibilidad (sticker + nota de voz).'
-        }, { quoted: options.quoted || undefined })
-      } catch (_) {}
-    } catch (fallbackErr) {
-      console.error('[sendSoundSticker] fallback también falló:', fallbackErr.message || fallbackErr)
-    }
+    } catch (_) {}
     return stickerMsg
   }
 }
@@ -1524,7 +1514,7 @@ async function withProgress(sock, jid, msg, label, workFn, estimatedMs = 5000) {
 // ================== MENÚ (reestructurado) ==================
 function buildAdminMenu() {
   const cd = config.getCooldownConfig()
-  return `✦ *TAVIK Bot* · ADMIN
+  return `✦ *${config.botDisplayName}* · ADMIN
 _Solo el dueño_
 ━━━━━━━━━━━━━━━━━━
 
@@ -1533,11 +1523,15 @@ _Solo el dueño_
 /cdsticker <seg>  /cdmsg <seg>
 /botoff  /boton  /grupos
 /privado on|off
+/name-bot <nombre>
+/setphone <número>
 
 *STICKERS*
 /duracion  /cmb-dur <s>
 /limite on|off
-/setpack <nombre>  /setaviso <jid>
+/setpack Nombre | Autor
+/stname <pack> <author>
+/setaviso <jid>
 
 *MOD*
 /mod  /filtro  /spam  /banear  /estado
@@ -1548,6 +1542,7 @@ _Solo el dueño_
 /say /hidetag /calc /owner
 
 ━━━━━━━━━━━━━━━━━━
+Nombre visible: *${config.botDisplayName}*
 Cooldown: *${cd.label}*
 Duración: *${config.STICKER_DURATION}s*
 Límite stk: *${config.LIMIT_ENABLED ? 'ON' : 'OFF'}*
@@ -1598,12 +1593,12 @@ async function ensurePhoneConfig() {
 
   if (!phone || !owners.length) {
     console.log('')
-    console.log('========================================')
-    console.log('  TAVIK Bot · configuración inicial')
-    console.log('========================================')
-    console.log('Los números se guardan en settings.json')
-    console.log('(código país + número, sin + ni espacios)')
-    console.log('Ejemplo: 584141908969')
+    console.log(colorText('========================================', 'cyan'))
+    console.log(colorText('  Configuración inicial del bot', 'cyan'))
+    console.log(colorText('========================================', 'cyan'))
+    console.log('Los números se guardan solo en settings.json (local).')
+    console.log('Formato: código de país + número, sin + ni espacios.')
+    console.log(colorText('Ejemplo ficticio: 19995550123', 'yellow'))
     console.log('')
   }
 
@@ -1632,8 +1627,8 @@ async function ensurePhoneConfig() {
   }
 
   config.saveSettings()
-  console.log('==> Bot:', config.PHONE_NUMBER)
-  console.log('==> Dueño(s):', config.OWNERS.join(', '))
+  console.log(colorText('==> Bot configurado', 'cyan'))
+  console.log(colorText('==> Dueño(s) registrados', 'cyan'))
 }
 
 
@@ -1698,19 +1693,20 @@ async function startBot() {
 
         if (!pairingStopped && !sock.authState.creds.registered) {
           console.log('')
-          console.log('========================================')
+          console.log(colorText('========================================', 'green'))
           console.log(colorText(`  CODIGO DE VINCULACION: ${pretty || code}`, 'green'))
-          console.log('========================================')
-          console.log('En el teléfono: WhatsApp → Dispositivos vinculados')
-          console.log('→ Vincular dispositivo → Vincular con número de teléfono')
-          console.log(`Introduce el código arriba (número del bot: ${phone})`)
-          console.log(
-            `Renovaciones disponibles: ${MAX_PAIRING_ATTEMPTS - pairingAttempts}`
-          )
+          console.log(colorText('========================================', 'green'))
+          console.log('WhatsApp → Dispositivos vinculados')
+          console.log('→ Vincular con número de teléfono')
+          console.log('Introduce el código mostrado arriba.')
+          console.log(colorText(
+            `Renovaciones: ${MAX_PAIRING_ATTEMPTS - pairingAttempts}`,
+            'cyan'
+          ))
           console.log('')
         }
       } catch (err) {
-        console.error('Error pidiendo código:', err?.message || err)
+        console.log(colorText('Error pidiendo código: ' + (err?.message || err), 'red'))
       } finally {
         pairingInFlight = false
 
@@ -1719,10 +1715,10 @@ async function startBot() {
           !sock.authState.creds.registered &&
           pairingAttempts < MAX_PAIRING_ATTEMPTS
         ) {
-          console.log('==> Próximo intento de vinculación en 3 minutos...')
+          console.log(colorText('==> Próximo intento de vinculación en 3 minutos...', 'yellow'))
           schedulePairingCode(PAIRING_RETRY_MS)
         } else if (pairingAttempts >= MAX_PAIRING_ATTEMPTS) {
-          console.log('==> Límite de intentos automáticos alcanzado.')
+          console.log(colorText('==> Límite de intentos automáticos alcanzado.', 'yellow'))
         }
       }
     }, delay)
@@ -1730,7 +1726,7 @@ async function startBot() {
 
   // Si no hay sesión registrada, solicitar código de vinculación en breve
   if (!sock.authState?.creds?.registered) {
-    console.log('==> Sesión no registrada. Se solicitará código de vinculación...')
+    console.log(colorText('==> Sesión no registrada. Se solicitará código de vinculación...', 'yellow'))
     schedulePairingCode(2500)
   }
 
@@ -1770,7 +1766,8 @@ async function startBot() {
 
     if (connection === 'close') {
       const statusCode = lastDisconnect?.error?.output?.statusCode
-      console.log(`==> Conexión cerrada | código: ${statusCode || 'desconocido'}`)
+      console.log('')
+      console.log(colorText(`==> Conexión cerrada | código: ${statusCode || 'desconocido'}`, 'yellow'))
       stopPairingCode()
 
       if (wasConnected && config.ANNOUNCE_OFFLINE && config.ANNOUNCE_JID) {
@@ -1785,15 +1782,15 @@ async function startBot() {
       // 401 / loggedOut = sesión inválida o cerrada en el teléfono.
       // Borrar auth_info y reiniciar para mostrar un código de vinculación nuevo.
       if (statusCode === DisconnectReason.loggedOut || statusCode === 401) {
-        console.error(colorText('==> Sesión no autenticada (401). Limpiando auth_info...', 'yellow'))
+        console.log(colorText('==> Sesión no autenticada (401). Limpiando auth_info...', 'yellow'))
         try {
           const authDir = path.join(__dirname, 'auth_info')
           if (fs.existsSync(authDir)) {
             fs.rmSync(authDir, { recursive: true, force: true })
-            console.log('==> Carpeta auth_info eliminada.')
+            console.log(colorText('==> Carpeta auth_info eliminada.', 'cyan'))
           }
         } catch (e) {
-          console.error('==> No se pudo borrar auth_info:', e.message || e)
+          console.log(colorText('==> No se pudo borrar auth_info: ' + (e.message || e), 'red'))
         }
         pairingAttempts = 0
         if (!reconnectTimer) {
@@ -1825,7 +1822,18 @@ async function startBot() {
       reconnectAttempts = 0
       pairingAttempts = 0
       stopPairingCode()
-      console.log(colorText('==> Conectado a WhatsApp', 'green'))
+      // Limpiar terminal al conectar: solo el estado esencial
+      try {
+        if (process.stdout.isTTY) {
+          process.stdout.write('\x1b[2J\x1b[H')
+        }
+      } catch (_) {}
+      console.log('')
+      console.log(colorText('========================================', 'green'))
+      console.log(colorText('  ==> Conectado a WhatsApp', 'green'))
+      console.log(colorText('========================================', 'green'))
+      console.log(colorText(`  Nombre visible: ${config.botDisplayName}`, 'cyan'))
+      console.log('')
       if (config.ANNOUNCE_ONLINE && config.ANNOUNCE_JID) {
         const msg = wasConnected
           ? '🟢 *Bot de nuevo en línea*'
@@ -1971,14 +1979,14 @@ async function startBot() {
 
       if (cmd === '/creador') {
         await sock.sendMessage(jid, {
-          text: `👑 *Creador del bot*\nNúmero configurado: *${config.OWNERS[0]}*\nPack: ${config.packName}\nAutor pack: ${config.packAuthor}\n\nBot TAVIK · v3.1.2`
+          text: `👑 *Creador del bot*\nPack: ${config.packName}\nAutor pack: ${config.packAuthor || '—'}\n\n*${config.botDisplayName}* · v3.1.2`
         }, { quoted: msg })
         return
       }
 
       if (cmd === '/version' || cmd === '/ver' || cmd === '/changelog') {
         await sock.sendMessage(jid, {
-          text: `📦 *TAVIK Bot · v3.1.2*
+          text: `📦 *${config.botDisplayName} · v3.1.2*
 
 🔔 *v3.1.2*
 • *Corrección de bugs al actualizar, iniciar y desconectar el bot abruptamente*
@@ -2215,20 +2223,84 @@ Usa \`/menu\` o \`/menuglobal\` para la lista completa.`
       if (await handleGames(cmd, msg, sock, jid, args, texto)) return
 
       // ---- Admin ----
-      if (cmd === '/setpack') {
-        const resto = texto.slice(8).trim()
+      if (cmd === '/setpack' || cmd === '/stname') {
+        if (!isOwner(msg, config.isOwnerNumber)) {
+          await sock.sendMessage(jid, { text: config.t('vip_only') }, { quoted: msg })
+          return
+        }
+        // /setpack Nombre | Autor   ó   /stname <pack> <author>
+        let resto = ''
+        if (cmd === '/setpack') resto = texto.slice(8).trim()
+        else resto = texto.replace(/^\/stname\s*/i, '').trim()
+
         if (!resto) {
           await sock.sendMessage(jid, {
-            text: `Pack: *${config.packName}*\nAutor: *${config.packAuthor}*\n\nUso: /setpack Nombre | Autor`
+            text: `Pack: *${config.packName}*\nAutor: *${config.packAuthor}*\n\nUso:\n• /setpack Nombre | Autor\n• /stname <pack> <author>`
           }, { quoted: msg })
           return
         }
-        const partes = resto.split('|').map(p => p.trim())
-        if (partes[0]) config.packName = partes[0].slice(0, 32)
-        if (partes[1]) config.packAuthor = partes[1].slice(0, 32)
+        let packPart = ''
+        let authorPart = ''
+        if (resto.includes('|')) {
+          const partes = resto.split('|').map(p => p.trim())
+          packPart = partes[0] || ''
+          authorPart = partes[1] || ''
+        } else {
+          const sp = resto.split(/\s+/)
+          if (sp.length >= 2) {
+            packPart = sp[0]
+            authorPart = sp.slice(1).join(' ')
+          } else {
+            packPart = resto
+          }
+        }
+        if (packPart) config.packName = packPart.slice(0, 32)
+        if (authorPart) config.packAuthor = authorPart.slice(0, 32)
         config.saveSettings()
         await sock.sendMessage(jid, {
-          text: `Pack actualizado\n*${config.packName}* · ${config.packAuthor}`
+          text: `Pack actualizado\n*${config.packName}* · ${config.packAuthor || '(sin autor)'}`
+        }, { quoted: msg })
+        return
+      }
+
+      // Cambiar nombre visible del bot en menús y mensajes (WhatsApp)
+      if (cmd === '/name-bot' || cmd === '/namebot' || cmd === '/botname') {
+        if (!isOwner(msg, config.isOwnerNumber)) {
+          await sock.sendMessage(jid, { text: config.t('vip_only') }, { quoted: msg })
+          return
+        }
+        const nuevo = texto.replace(/^\/(name-bot|namebot|botname)\s*/i, '').trim()
+        if (!nuevo) {
+          await sock.sendMessage(jid, {
+            text: `Nombre visible actual: *${config.botDisplayName}*\n\nUso: /name-bot <nuevo nombre>\nEjemplo: /name-bot SAC stickers`
+          }, { quoted: msg })
+          return
+        }
+        config.botDisplayName = nuevo
+        config.saveSettings()
+        await sock.sendMessage(jid, {
+          text: `Nombre visible actualizado a:\n*${config.botDisplayName}*\n\nAparecerá en menús y mensajes del bot.`
+        }, { quoted: msg })
+        return
+      }
+
+      // Cambiar número del bot (solo dueño; requiere re-vincular sesión después)
+      if (cmd === '/setphone' || cmd === '/setnumero' || cmd === '/cambianumero') {
+        if (!isOwner(msg, config.isOwnerNumber)) {
+          await sock.sendMessage(jid, { text: config.t('vip_only') }, { quoted: msg })
+          return
+        }
+        const num = texto.replace(/^\/(setphone|setnumero|cambianumero)\s*/i, '').replace(/\D/g, '')
+        if (!num || num.length < 8) {
+          await sock.sendMessage(jid, {
+            text: 'Uso: /setphone <código+número>\nEjemplo ficticio: /setphone 19995550123\n\n⚠️ Tras cambiar el número debes borrar auth_info y volver a vincular.'
+          }, { quoted: msg })
+          return
+        }
+        config.PHONE_NUMBER = num
+        config.saveSettings()
+        await sock.sendMessage(jid, {
+          text: 'Número del bot actualizado en settings.json.\nBorra la carpeta *auth_info* y reinicia para vincular el nuevo número.'
         }, { quoted: msg })
         return
       }
@@ -3008,19 +3080,57 @@ Usa \`/menu\` o \`/menuglobal\` para la lista completa.`
               crearSticker(buffer, true)
             ])
             if (isCancelled()) throw new CancelError()
-            setProgress(75)
+            setProgress(80)
             const sticker = await agregarExif(webpRaw, true)
             if (isCancelled()) throw new CancelError()
             setProgress(88)
 
             if (sound && sound.audio) {
-              // Avanzar un poco más antes del upload/relay para que no parezca trabado en 90 %
-              setProgress(92)
-              await sendSoundSticker(sock, jid, {
-                sticker,
-                audio: sound.audio,
-                seconds: sound.seconds
-              }, { quoted: msg })
+              // Tiempo límite para la subida nativa; si cuelga en Termux, cae al fallback
+              const SEND_TIMEOUT_MS = 28000
+              let sent = false
+              try {
+                await Promise.race([
+                  (async () => {
+                    await sendSoundSticker(sock, jid, {
+                      sticker,
+                      audio: sound.audio,
+                      seconds: sound.seconds
+                    }, { quoted: msg })
+                    sent = true
+                  })(),
+                  new Promise((_, reject) => {
+                    const t = setTimeout(() => reject(new Error('TIMEOUT_SOUND_STICKER')), SEND_TIMEOUT_MS)
+                    t.unref?.()
+                  })
+                ])
+              } catch (sendErr) {
+                if (sendErr && sendErr.message === 'TIMEOUT_SOUND_STICKER') {
+                  console.error('[ /s-a ] Timeout al enviar sticker con audio; usando fallback')
+                } else {
+                  console.error('[ /s-a ] Error nativo:', sendErr?.message || sendErr)
+                }
+                // Fallback explícito: sticker + nota de voz por separado
+                try {
+                  await sock.sendMessage(jid, { sticker }, { quoted: msg })
+                  await sock.sendMessage(jid, {
+                    audio: sound.audio,
+                    mimetype: 'audio/ogg; codecs=opus',
+                    ptt: true,
+                    seconds: Math.max(1, Math.round(sound.seconds || 1))
+                  }, { quoted: msg })
+                  sent = true
+                } catch (fbErr) {
+                  console.error('[ /s-a ] Fallback falló:', fbErr?.message || fbErr)
+                  await sock.sendMessage(jid, { sticker }, { quoted: msg })
+                  await sock.sendMessage(jid, {
+                    text: 'ⓘ No se pudo embeber el audio. Se envió el sticker animado.'
+                  }, { quoted: msg })
+                }
+              }
+              if (!sent) {
+                await sock.sendMessage(jid, { sticker }, { quoted: msg })
+              }
             } else {
               await sock.sendMessage(jid, { sticker }, { quoted: msg })
               await sock.sendMessage(jid, {
@@ -3031,14 +3141,8 @@ Usa \`/menu\` o \`/menuglobal\` para la lista completa.`
           }, urlMatch ? 22000 : 16000)
         } catch (e) {
           if (e?.cancelled || e?.name === 'CancelError') return
-          // withProgress ya muestra el error en la barra; evitamos mensaje duplicado ruidoso
-          // Solo enviamos detalle extra si el mensaje de la barra es demasiado genérico
-          const detail = (e && e.message) ? String(e.message).slice(0, 180) : ''
-          if (detail && !/Error al procesar|cancel/i.test(detail)) {
-            try {
-              await sock.sendMessage(jid, { text: 'ⓘ Detalle /s-a: ' + detail }, { quoted: msg })
-            } catch (_) {}
-          }
+          // sigue el catch original abajo si existe
+          await sock.sendMessage(jid, { text: 'Error /s-a: ' + (e.message || '') }, { quoted: msg })
         }
         return
       }
@@ -3246,6 +3350,7 @@ Usa \`/menu\` o \`/menuglobal\` para la lista completa.`
           'filtro', 'spam', 'banear', 'mod',
           'traducir', 'tr', 'clima', 'weather', 'cancel', 'cancelar', 'ayuda', 'creador', 'cooldown', 'cdsticker', 'cdmsg',
           'botoff', 'boton', 'grupos', 'privado', 'duracion', 'cmb-dur', 'limite', 'setpack', 'setaviso',
+          'stname', 'name-bot', 'namebot', 'botname', 'setphone', 'setnumero', 'cambianumero',
           'ping', 'uptime', 'botinfo', 'vip', 'say', 'hidetag', 'calc', 'owner', 'grok'
         ]
         const hits = fuzzyCommands(cmd, catalog)

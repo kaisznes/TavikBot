@@ -35,7 +35,7 @@ is_tavik_process() {
 
 echo ""
 echo "================================"
-echo "          TAVIK BOT"
+echo "     Iniciando el bot..."
 echo "================================"
 
 # Bloqueo para impedir dos arranques simultáneos.
@@ -44,7 +44,7 @@ if ! mkdir "$LOCK_DIR" 2>/dev/null; then
     [[ -f "$LOCK_PID" ]] && existing_pid="$(cat "$LOCK_PID" 2>/dev/null || true)"
 
     if is_tavik_process "$existing_pid"; then
-        echo "TAVIK ya está ejecutándose (PID $existing_pid)."
+        echo "El bot ya está ejecutándose (PID $existing_pid)."
         exit 1
     fi
 
@@ -105,7 +105,7 @@ install_missing_requirements
 }
 
 VERSION="$(node -p "require('./package.json').version" 2>/dev/null || echo desconocida)"
-echo "TAVIK BOT v${VERSION}"
+echo "Bot v${VERSION}"
 
 echo ""
 echo "[1/4] Comprobando actualizaciones..."
@@ -158,5 +158,5 @@ else
 fi
 
 echo ""
-echo "[4/4] Iniciando TAVIK..."
+echo "[4/4] Iniciando bot..."
 npm start

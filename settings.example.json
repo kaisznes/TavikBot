@@ -5,6 +5,7 @@
   "LIMIT_ENABLED": true,
   "packName": "TavikBot",
   "packAuthor": "",
+  "botDisplayName": "TAVIK BOT",
   "ANNOUNCE_JID": "",
   "ANNOUNCE_OFFLINE": true,
   "ANNOUNCE_ONLINE": true,
