@@ -110,10 +110,15 @@ Ejemplo:
 
 El archivo se envía al chat (límite de tamaño de WhatsApp).`,
 
-  's-a': `*/s-a* — Experimental: sticker con audio.
+  's-a': `*/s-a* — Sticker animado con audio.
 
-WhatsApp/Baileys aún no dan soporte estable a stickers con sonido.
-Recomendación: usa /s con un video corto para sticker animado (sin audio embebido).`,
+Uso:
+1. Responde a un *video* con /s-a
+2. Envía el video con /s-a en el caption
+3. /s-a <link> (TikTok, Facebook, Pinterest…)
+
+Si la subida nativa falla o tarda demasiado, el bot envía el sticker y el audio por separado.
+Usa /cancel respondiendo al progreso para abortar.`,
 
   novios: `*/novios @usuario* — Forma pareja al instante (sin confirmación).
 
