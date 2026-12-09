@@ -2159,9 +2159,9 @@ Usa \`/menu\` o \`/menuglobal\` para la lista completa.`
 
       if (cmd === '/privado') {
         if (!ownerHere) {
-          await sock.sendMessage(jid, { text: 'Solo el dueño.' }, { quoted: msg })
           return
         }
+        
         const modo = (args[1] || '').toLowerCase()
         if (modo === 'on') {
           config.PRIVATE_COMMANDS = true
