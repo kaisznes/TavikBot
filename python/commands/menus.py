@@ -140,7 +140,7 @@ Elige una categoría:
 👑 */menu-admin* — Solo dueño
 📊 */estado* — Estado del bot
 
-*Versión:* 3.1.2
+*Versión:* 3.2.1
 _Ayuda de un comando:_ */ayuda <nombre>*"""
     if kind == "category":
         return CATEGORIES.get(category, "Categoría no encontrada. Usa */menu*.")

@@ -1,5 +1,24 @@
 # Changelog — TAVIK Bot
 
+## v3.2.1 (corrección /s-a, terminal y versión)
+
+### Stickers con audio (`/s-a`)
+- Resolución de video citado más robusta: respuesta a video, documento de video, view-once y chat "Tú".
+- Reintento con caché por `stanzaId` y último medio del chat cuando WhatsApp no envía `quotedMessage` completo.
+- La barra de progreso ya no se detiene en 90 %; avanza hasta completar o usar el fallback (sticker + nota de voz).
+- Tiempo de envío nativo ampliado y mensajes de error más claros.
+
+### Terminal (Termux)
+- Al conectar no se limpia toda la pantalla; el bloque "Conectado a WhatsApp" permanece legible.
+- `start.sh` activa `termux-wake-lock` si está disponible y recuerda la configuración de batería sin restricciones.
+- Comprobación de archivos JS/Python ordenada y con resumen.
+
+### Versión y menús
+- Versión del paquete y textos visibles actualizados a **3.2.1**.
+- `/version`, menús Python y banner de conexión muestran la versión y las novedades.
+
+---
+
 ## v3.1.2 (reorganización interna)
 
 ### Estructura

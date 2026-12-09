@@ -185,65 +185,20 @@ function installEncode(proto) {
 async function sendSoundSticker(sock, jid, { sticker, audio, seconds, waveform }, options = {}) {
   const { generateWAMessageContent, generateWAMessageFromContent, prepareWAMessageMedia } = await loadBaileys();
   const upload = sock.waUploadToServer;
-
-  // Asegurar que node-webpmux esté inicializado (puede no haberse llamado aún)
-  try {
-    if (typeof Image.initLib === 'function') {
-      await Image.initLib();
-    }
-  } catch (_) {}
-
-  // Limpiar posible encabezado extra del WebP
-  let cleanSticker = sticker;
-  if (Buffer.isBuffer(sticker) && sticker.length >= 12) {
-    const idx = sticker.indexOf('RIFF');
-    if (idx > 0 && sticker.slice(idx + 8, idx + 12).toString() === 'WEBP') {
-      cleanSticker = sticker.slice(idx);
-    }
-  }
-
   const image = new Image();
-  await image.load(cleanSticker);
+  await image.load(sticker);
 
-  const mediaOpts = { upload };
-  const [stickerContent, audioPrep] = await Promise.all([
-    generateWAMessageContent(
-      { sticker: cleanSticker, width: image.width, height: image.height, isAnimated: !!image.hasAnim },
-      mediaOpts
-    ),
-    prepareWAMessageMedia(
-      { audio, mimetype: 'audio/ogg; codecs=opus', ptt: false },
-      mediaOpts
-    ),
+  const [stickerContent, { audioMessage }] = await Promise.all([
+    generateWAMessageContent({ sticker, width: image.width, height: image.height, isAnimated: image.hasAnim }, { upload }),
+    prepareWAMessageMedia({ audio, mimetype: 'audio/ogg; codecs=opus' }, { upload }),
   ]);
-
-  const audioMessage = audioPrep?.audioMessage;
-  if (!audioMessage) {
-    throw new Error('No se pudo preparar el audio del sticker (prepareWAMessageMedia devolvió vacío)');
-  }
-
-  if (seconds != null && Number(seconds) > 0) {
-    audioMessage.seconds = Math.max(1, Math.round(Number(seconds)));
-  }
-  if (waveform && (Buffer.isBuffer(waveform) || waveform instanceof Uint8Array)) {
-    audioMessage.waveform = Buffer.from(waveform);
-  } else if (!audioMessage.waveform) {
-    // Waveform mínimo para mejor compatibilidad en algunos clientes
-    const samples = 64;
-    const wf = Buffer.alloc(samples);
-    for (let i = 0; i < samples; i++) {
-      wf[i] = Math.floor(25 + 50 * Math.abs(Math.sin((i / samples) * Math.PI * 3)));
-    }
-    audioMessage.waveform = wf;
-  }
+  if (seconds) audioMessage.seconds = Math.round(seconds);
+  if (waveform) audioMessage.waveform = waveform;
 
   const built = generateWAMessageFromContent(jid, stickerContent, {
     userJid: sock.user?.id,
     quoted: options.quoted,
   });
-  if (!built?.message?.stickerMessage) {
-    throw new Error('generateWAMessageFromContent no produjo stickerMessage');
-  }
   const { stickerMessage, messageContextInfo } = built.message;
   stickerMessage.audioMessage = audioMessage;
 
@@ -253,7 +208,6 @@ async function sendSoundSticker(sock, jid, { sticker, audio, seconds, waveform }
   stickerMessage.isLottie = false;
   stickerMessage.premium = 0;
 
-  // Estructura esperada por WhatsApp: campo 134 (FutureProof) que envuelve el StickerMessage con audio anidado
   const content = Object.create({ stickerMessage });
   content.audioStickerMessage = { message: { stickerMessage } };
   if (messageContextInfo) content.messageContextInfo = messageContextInfo;

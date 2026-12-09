@@ -245,9 +245,19 @@ echo "Commits nuevos:"
 GIT_PAGER=cat git --no-pager log --reverse --pretty=format:'  • %s%n' "$LOCAL..$REMOTE"
 
 echo ""
-echo "Archivos modificados, nuevos o eliminados:"
-
-git --no-pager diff --name-status "$LOCAL" "$REMOTE"
+echo "Archivos modificados, nuevos o eliminados (ordenados):"
+echo ""
+git --no-pager diff --name-status "$LOCAL" "$REMOTE" | sort | while IFS=$'\t' read -r status path; do
+    case "$status" in
+        A) tag="  [nuevo]     " ;;
+        M) tag="  [modificado]" ;;
+        D) tag="  [eliminado] " ;;
+        R*) tag="  [renombrado]" ;;
+        *) tag="  [$status]      " ;;
+    esac
+    printf '%s %s\n' "$tag" "$path"
+done
+echo ""
 
 # Comprobar que GitHub no intenta modificar archivos protegidos.
 

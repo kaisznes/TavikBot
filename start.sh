@@ -107,6 +107,15 @@ install_missing_requirements
 VERSION="$(node -p "require('./package.json').version" 2>/dev/null || echo desconocida)"
 echo "Bot v${VERSION}"
 
+# Mantener el proceso activo en Termux (segundo plano / batería)
+if command -v termux-wake-lock >/dev/null 2>&1; then
+    termux-wake-lock >/dev/null 2>&1 || true
+    echo "Wake-lock de Termux activado (procesos en segundo plano)."
+else
+    echo "Aviso: instala termux-api para wake-lock (pkg install termux-api)."
+    echo "En Ajustes de Android → Apps → Termux → Batería → Sin restricciones."
+fi
+
 echo ""
 echo "[1/4] Comprobando actualizaciones..."
 if [[ -f "$ROOT/update.sh" ]]; then
@@ -142,21 +151,29 @@ echo "[3/4] Comprobando archivos JavaScript y Python..."
 mapfile -d '' js_files < <(
     find . \
         -type d \( -name node_modules -o -name .git \) -prune -o \
-        -type f -name "*.js" -print0
+        -type f -name "*.js" -print0 | sort -z
 )
+js_ok=0
 for file in "${js_files[@]}"; do
-    node --check "$file"
+    if node --check "$file" 2>/dev/null; then
+        js_ok=$((js_ok + 1))
+    else
+        echo "  ERROR de sintaxis: $file" >&2
+        exit 1
+    fi
 done
+echo "  JavaScript: ${js_ok} archivo(s) correctos."
 
 shopt -s nullglob
 py_files=(python/main.py python/commands/*.py)
 shopt -u nullglob
 if ((${#py_files[@]})); then
     python -m py_compile "${py_files[@]}"
+    echo "  Python: ${#py_files[@]} archivo(s) correctos."
 else
-    echo "Aviso: no se encontraron archivos Python."
+    echo "  Aviso: no se encontraron archivos Python."
 fi
 
 echo ""
-echo "[4/4] Iniciando bot..."
+echo "[4/4] Iniciando bot v${VERSION}..."
 npm start

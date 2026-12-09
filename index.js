@@ -1,7 +1,7 @@
 'use strict'
 
 /**
- * TAVIK Bot — v3.1.2
+ * TAVIK Bot — v3.2.1
  * Modular: stickers, juegos, relaciones, grupos, moderación, cooldown, ayuda, VIP, developer
  * Menú reestructurado: /menu (categorías) + /menuglobal
  */
@@ -1447,7 +1447,7 @@ async function withProgress(sock, jid, msg, label, workFn, estimatedMs = 5000) {
 
   const setProgress = (p) => {
     if (isCancelled()) throw new CancelError()
-    const n = Math.max(0, Math.min(95, Math.round(p)))
+    const n = Math.max(0, Math.min(99, Math.round(p)))
     if (n > pct) {
       pct = n
       pushEdit(pct)
@@ -1822,17 +1822,14 @@ async function startBot() {
       reconnectAttempts = 0
       pairingAttempts = 0
       stopPairingCode()
-      // Limpiar terminal al conectar: solo el estado esencial
-      try {
-        if (process.stdout.isTTY) {
-          process.stdout.write('\x1b[2J\x1b[H')
-        }
-      } catch (_) {}
+      // No limpiar toda la terminal: conservar historial y reimprimir estado estable
       console.log('')
       console.log(colorText('========================================', 'green'))
       console.log(colorText('  ==> Conectado a WhatsApp', 'green'))
       console.log(colorText('========================================', 'green'))
       console.log(colorText(`  Nombre visible: ${config.botDisplayName}`, 'cyan'))
+      console.log(colorText(`  Versión: 3.2.1`, 'cyan'))
+      console.log(colorText('  Estado: listo · procesos en segundo plano recomendados', 'cyan'))
       console.log('')
       if (config.ANNOUNCE_ONLINE && config.ANNOUNCE_JID) {
         const msg = wasConnected
@@ -1979,63 +1976,32 @@ async function startBot() {
 
       if (cmd === '/creador') {
         await sock.sendMessage(jid, {
-          text: `👑 *Creador del bot*\nPack: ${config.packName}\nAutor pack: ${config.packAuthor || '—'}\n\n*${config.botDisplayName}* · v3.1.2`
+          text: `👑 *Creador del bot*\nPack: ${config.packName}\nAutor pack: ${config.packAuthor || '—'}\n\n*${config.botDisplayName}* · v3.2.1`
         }, { quoted: msg })
         return
       }
 
       if (cmd === '/version' || cmd === '/ver' || cmd === '/changelog') {
         await sock.sendMessage(jid, {
-          text: `📦 *${config.botDisplayName} · v3.1.2*
+          text: `📦 *${config.botDisplayName} · v3.2.1*
 
-🔔 *v3.1.2*
-• *Corrección de bugs al actualizar, iniciar y desconectar el bot abruptamente*
-
-• *Implementación de Fechas de actualización*
-
-• *Revision de codigo masivo*
-
-\`*Fecha de actualización*:\` 8/12/2026 
-\`*Hora*:\`: 8:09𝚙𝚖
+🔔 *v3.2.1* — 9/12/2026
+• \`/s-a\` corregido: responde a video (incl. documento/view-once) y termina el sticker con audio
+• Barra de progreso de \`/s-a\` llega al 100 % (ya no se queda en 90 %)
+• Resolución de media citado más robusta (chat "Tú", stanzaId, último video)
+• Terminal: estado "Conectado a WhatsApp" estable; wake-lock / batería en segundo plano
+• Arranque y actualización con salida más ordenada
+• Menús y \`/version\` muestran 3.2.1 y estas novedades
 
 *v3.1.2*
-• *Soporte para Mini bot gratis:* ¡Ahora puedes abrir mi repositorio
-de github y activar tu propio bot gratis y personal para whatsapp!
-Redes en: \`/social\`
+• Reorganización interna (src/commands, src/utils)
+• Corrección de bugs al actualizar / iniciar / desconectar
 
-• *Reestructura y migración a github:* Migré el bot a github donde puedes 
-usar tu propio Bot (𝙽𝚒𝚡) Gratis
-
-• *Cambio de nombre:* Se ha cambiado por completo el nombre Freezer a Tavik
-el bot ahora tiene identidad propia
-
-• *Bots:* Ahora el bot tiene su subbot y Bot original
-*Bot:*\`Tavik\`
-*Mini bot:*\`Nix\`
-
-*Por ahora no se han añadido comandos nuevos hasta la próxima actualización*
-
+*v3.1.0*
+• Persistencia de settings · sync/update seguros
 
 *v2.7.6*
-• \`/s\`: detección de respuesta por stanzaId profundo (chat "Tú")
-• \`/cut\` en video *conserva el audio*
-• \`/pin\` y \`/stmp4\` marcados como _(beta)_
-
-*v2.7.5*
-• \`/s\` distingue respuesta vs comando suelto
-• \`/pin\` Bing + DDG + Pinterest
-
-*v2.7.4*
-• \`/s\` suelto no usa última imagen · \`/stmp4\` fallback estático
-
-*v2.7.3*
-• Documentos en \`/s\` \`/s-a\` \`/cut\` · \`/stmp4\` reforzado
-
-*v2.7.2*
-• \`/stmp4\` reconstruido · documentos en \`/s\` y \`/s-a\`
-
-*v2.7.0*
-• \`/s-a <link>\` · \`/pin\` · menú · barras de progreso
+• \`/s\` stanzaId profundo · \`/cut\` conserva audio
 
 Usa \`/menu\` o \`/menuglobal\` para la lista completa.`
         }, { quoted: msg })
@@ -3019,6 +2985,17 @@ Usa \`/menu\` o \`/menuglobal\` para la lista completa.`
           return
         }
         const urlMatch = texto.match(/https?:\/\/[^\s]+/i)
+
+        const isVideoInner = (inner) => {
+          if (!inner || typeof inner !== 'object') return false
+          if (inner.videoMessage) return true
+          if (isDocVideo(inner.documentMessage)) return true
+          const cap = inner.documentWithCaptionMessage?.message
+          if (cap?.videoMessage) return true
+          if (isDocVideo(cap?.documentMessage)) return true
+          return false
+        }
+
         try {
           await withProgress(sock, jid, msg, 'Creando sticker con audio…', async (setProgress, isCancelled) => {
             setProgress(8)
@@ -3028,9 +3005,6 @@ Usa \`/menu\` o \`/menuglobal\` para la lista completa.`
               setProgress(15)
               const dl = await downloadFromUrl(urlMatch[0])
               if (isCancelled()) throw new CancelError()
-              if (!dl.isVideo && !dl.isImage) {
-                // intentar como video de todos modos
-              }
               if (!dl.isVideo) {
                 throw new Error('El enlace no devolvió un video. Prueba TikTok, Facebook o un pin de video.')
               }
@@ -3038,22 +3012,30 @@ Usa \`/menu\` o \`/menuglobal\` para la lista completa.`
               setProgress(40)
             } else {
               let { target, quotedInner, replied, sid } = resolveQuotedMedia(msg, jid)
+              const isReply = !!(replied || isReplyMessage(msg) || sid || findStanzaIdDeep(msg))
 
-              // Si es respuesta y falta el media, usar último medio del chat
-              if ((!target || !quotedInner) && (replied || isReplyMessage(msg) || findStanzaIdDeep(msg))) {
+              // Si falta media o no es video, usar caché por stanzaId y luego último medio del chat
+              if ((!target || !quotedInner || !isVideoInner(quotedInner)) && isReply) {
+                if (sid) {
+                  const cached = getCachedMedia(jid, sid)
+                  if (cached) {
+                    target = cached
+                    quotedInner = unwrapMessage(cached.message) || cached.message
+                  }
+                }
+              }
+              if ((!target || !quotedInner || !isVideoInner(quotedInner))) {
                 const last = getLastMedia(jid)
                 if (last) {
-                  target = last
-                  quotedInner = unwrapMessage(last.message) || last.message
+                  const li = unwrapMessage(last.message) || last.message
+                  if (isVideoInner(li) || isReply) {
+                    target = last
+                    quotedInner = li
+                  }
                 }
               }
 
-              const isVid = !!(quotedInner && (
-                quotedInner.videoMessage ||
-                isDocVideo(quotedInner.documentMessage)
-              ))
-
-              if (!target || !quotedInner || !isVid) {
+              if (!target || !quotedInner || !isVideoInner(quotedInner)) {
                 try {
                   console.error('[ /s-a ] replied=', replied, 'sid=', sid, 'deepSid=', findStanzaIdDeep(msg))
                 } catch (_) {}
@@ -3080,16 +3062,17 @@ Usa \`/menu\` o \`/menuglobal\` para la lista completa.`
               crearSticker(buffer, true)
             ])
             if (isCancelled()) throw new CancelError()
-            setProgress(80)
+            setProgress(78)
             const sticker = await agregarExif(webpRaw, true)
             if (isCancelled()) throw new CancelError()
-            setProgress(88)
+            setProgress(85)
 
             if (sound && sound.audio) {
               // Tiempo límite para la subida nativa; si cuelga en Termux, cae al fallback
-              const SEND_TIMEOUT_MS = 28000
+              const SEND_TIMEOUT_MS = 32000
               let sent = false
               try {
+                setProgress(90)
                 await Promise.race([
                   (async () => {
                     await sendSoundSticker(sock, jid, {
@@ -3104,6 +3087,7 @@ Usa \`/menu\` o \`/menuglobal\` para la lista completa.`
                     t.unref?.()
                   })
                 ])
+                setProgress(96)
               } catch (sendErr) {
                 if (sendErr && sendErr.message === 'TIMEOUT_SOUND_STICKER') {
                   console.error('[ /s-a ] Timeout al enviar sticker con audio; usando fallback')
@@ -3112,6 +3096,7 @@ Usa \`/menu\` o \`/menuglobal\` para la lista completa.`
                 }
                 // Fallback explícito: sticker + nota de voz por separado
                 try {
+                  setProgress(92)
                   await sock.sendMessage(jid, { sticker }, { quoted: msg })
                   await sock.sendMessage(jid, {
                     audio: sound.audio,
@@ -3120,6 +3105,7 @@ Usa \`/menu\` o \`/menuglobal\` para la lista completa.`
                     seconds: Math.max(1, Math.round(sound.seconds || 1))
                   }, { quoted: msg })
                   sent = true
+                  setProgress(96)
                 } catch (fbErr) {
                   console.error('[ /s-a ] Fallback falló:', fbErr?.message || fbErr)
                   await sock.sendMessage(jid, { sticker }, { quoted: msg })
@@ -3137,11 +3123,10 @@ Usa \`/menu\` o \`/menuglobal\` para la lista completa.`
                 text: 'ⓘ Sin pista de audio usable. Sticker animado normal.'
               }, { quoted: msg })
             }
-            setProgress(100)
-          }, urlMatch ? 22000 : 16000)
+            setProgress(99)
+          }, urlMatch ? 28000 : 24000)
         } catch (e) {
           if (e?.cancelled || e?.name === 'CancelError') return
-          // sigue el catch original abajo si existe
           await sock.sendMessage(jid, { text: 'Error /s-a: ' + (e.message || '') }, { quoted: msg })
         }
         return
