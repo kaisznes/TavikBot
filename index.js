@@ -2099,6 +2099,68 @@ Usa \`/menu\` o \`/menuglobal\` para la lista completa.`
         return
       }
 
+      // ---- /steal — robar sticker y cambiar nombre del pack ----
+      if (cmd === '/steal') {
+        await react(sock, msg, '⏳')
+        try {
+          const { target, quotedInner } = resolveQuotedMedia(msg, jid)
+          if (!target || !quotedInner?.stickerMessage) {
+            await react(sock, msg, '❌')
+            await sock.sendMessage(jid, {
+              text: 'Responde a un *sticker* con `/steal <nombre>`\nEj: `/steal Mi Pack` o `/steal Mi Pack | Autor`'
+            }, { quoted: msg })
+            return
+          }
+
+          const rawName = texto.replace(/^\/steal\s*/i, '').trim()
+          if (!rawName) {
+            await react(sock, msg, '❌')
+            await sock.sendMessage(jid, {
+              text: 'Escribe el nombre que quieres ponerle al sticker.\nEj: `/steal Pack épico`'
+            }, { quoted: msg })
+            return
+          }
+
+          let packName = config.packName || 'Tavik'
+          let packAuthor = config.packAuthor || ''
+
+          if (rawName.includes('|')) {
+            const parts = rawName.split('|').map(p => p.trim())
+            if (parts[0]) packName = parts[0].slice(0, 32)
+            if (parts[1]) packAuthor = parts[1].slice(0, 32)
+          } else {
+            packName = rawName.slice(0, 32)
+          }
+
+          const buffer = await downloadMediaSafe(sock, target, quotedInner)
+          const img = await getWebpmuxImage(limpiarEncabezadoWebp(buffer))
+          const isAnim = Boolean(quotedInner.stickerMessage.isAnimated || img.anim)
+
+          const json = Buffer.from(JSON.stringify({
+            'sticker-pack-id': 'Tavik-steal-' + Date.now().toString(36),
+            'sticker-pack-name': packName,
+            'sticker-pack-publisher': packAuthor,
+            emojis: isAnim ? ['🎞️'] : ['🎭']
+          }), 'utf8')
+
+          const exif = Buffer.concat([EXIF_HEADER, json])
+          exif.writeUInt32LE(json.length, 14)
+          img.exif = exif
+
+          const stolenSticker = await img.save(null)
+          await sock.sendMessage(jid, { sticker: stolenSticker }, { quoted: msg })
+          markCooldown(user, 'sticker')
+          await react(sock, msg, '✅')
+        } catch (e) {
+          await react(sock, msg, '❌')
+          await sock.sendMessage(jid, {
+            text: 'Error /steal: ' + (e.message || '')
+          }, { quoted: msg })
+        }
+        return
+      }
+
+
       if (cmd === '/botoff') {
         if (!ownerHere) {
           await sock.sendMessage(jid, { text: 'Solo el dueño.' }, { quoted: msg })
