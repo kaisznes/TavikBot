@@ -14,7 +14,14 @@ def main():
         if command == "calc":
             response = {"ok": True, "result": calculate(request.get("expression", ""))}
         elif command == "menu":
-            response = {"ok": True, "result": get_menu(request.get("kind", "main"), request.get("category", ""))}
+            response = {
+                "ok": True,
+                "result": get_menu(
+                    request.get("kind", "main"),
+                    request.get("category", ""),
+                    request.get("bot_name", "TAVIK BOT"),
+                ),
+            }
         elif command == "minigame":
             response = {"ok": True, "result": generate(request.get("kind", ""), request)}
         else:
