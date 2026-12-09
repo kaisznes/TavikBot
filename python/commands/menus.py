@@ -4,62 +4,81 @@ CATEGORIES = {
     "stickers": """✦ *STICKERS Y MEDIA*
 ━━━━━━━━━━━━━━━━━━
 
-*/s* — Imagen/video → sticker
+*/s* — Imagen o video → sticker
    (caption */s* o responde al media)
-*/s <link>* — Link → sticker
-*/vrit <texto>* — Sticker texto (fondo blanco)
-*/qr <texto>* — Código QR
+*/s <link>* — Enlace → sticker
+*/vrit <texto>* — Sticker de texto (fondo blanco)
+*/qr <texto>* — Código QR como sticker
 */cut* — Recorte cuadrado 1:1
-*/stimg* — Sticker → IMG
-*/toimg* — A imagen
+*/stimg* — Sticker → imagen PNG
+*/toimg* — A imagen normal
 */tovideo* — Sticker animado → MP4
+*/stmp4* — Sticker → MP4 _(beta)_
 */vd <link>* — Descargar media
-*/s-a* — Sticker con audio
-*/tts <texto>* — Texto a voz (audio)
+*/s-a* — Sticker animado con audio
+*/tts <texto>* — Texto a voz
 */pin <texto> [n]* — Buscar imágenes _(beta)_
 */vdmp3* — Video → MP3
-*/revelar* — Ver “una sola vista”
+*/revelar* — Revelar “una sola vista”
 
-_Detalle:_ */ayuda s*""",
+_Detalle de un comando:_ */ayuda s*""",
     "utilidad": """✦ *UTILIDAD*
 ━━━━━━━━━━━━━━━━━━
 
-*/traducir <de> <a> <texto>*
-*/tr <de> <a> <texto>* — Alias
+*/traducir <de> <a> <texto>* — Traducir
+*/tr <de> <a> <texto>* — Alias de traducir
 */clima <ciudad>* — Clima actual
 */tts <texto>* — Texto a voz
-*/cancel* — Cancelar operación
-*/ayuda <comando>* — Guía
+*/cancel* — Cancelar operación en curso
+*/ayuda <comando>* — Guía de un comando
 */creador* — Dueño del bot
-*/version* — Versión
-*/menu* — Este menú
+*/version* — Versión y changelog
+*/menu* — Menú principal
 */menu-global* — Lista completa
-*/estado* — ON/OFF
+*/estado* — Estado ON/OFF del bot
 
 Idiomas: _es en pt fr it de ja ko zh_""",
     "relaciones": """✦ *RELACIONES*
 ━━━━━━━━━━━━━━━━━━
 
 */novios @user* — Pareja al instante
-*/casarse @user* — Propuesta
-*/aceptar* · */rechazar*
-*/romper [@user]* — Terminar
+*/casarse @user* — Propuesta de matrimonio
+*/aceptar* — Aceptar propuesta
+*/rechazar* — Rechazar propuesta
+*/romper [@user]* — Terminar relación
 */pareja* — Ver pareja actual
 
-_Propuestas: 2 minutos_""",
+_Propuestas expiran en 2 minutos_""",
     "juegos": """✦ *JUEGOS Y DIVERSIÓN*
 ━━━━━━━━━━━━━━━━━━
-⚠️ *Esta categoría tiene MUCHOS comandos.*
-Usa solo los que necesites.
 
 *Acciones* (menciona a alguien)
-*/suerte* */beso* */golpe* */abrazo*
-*/matar* */bailar* */patada* */cachetada*
-*/nalgada* */acariciar* */mordida*
-*/mirada* */grito* */bañate* */duerme*
-*/estudia* */come* */corre* */salta*
-*/llora* */rie* */saluda* */despide*
-*/abofetea* */empuja* */apunta*
+*/suerte* — Acción de suerte
+*/beso* — Enviar un beso
+*/golpe* — Dar un golpe
+*/abrazo* — Abrazar
+*/matar* — Acción de matar (juego)
+*/bailar* — Bailar
+*/patada* — Dar una patada
+*/cachetada* — Cachetada
+*/nalgada* — Nalgada
+*/acariciar* — Acariciar
+*/mordida* — Morder
+*/mirada* — Mirada intensa
+*/grito* — Gritar
+*/bañate* — Bañarse
+*/duerme* — Dormir
+*/estudia* — Estudiar
+*/come* — Comer
+*/corre* — Correr
+*/salta* — Saltar
+*/llora* — Llorar
+*/rie* — Reír
+*/saluda* — Saludar
+*/despide* — Despedirse
+*/abofetea* — Abofetear
+*/empuja* — Empujar
+*/apunta* — Apuntar
 
 *Medidores*
 */gay* */simp* */amor* */inteligencia*
@@ -69,38 +88,41 @@ Usa solo los que necesites.
 */crack* */virgen* */ligon*
 
 *Otros*
-*/8ball <pregunta>*
-*/ship @u1 @u2*
-*/dado* · */moneda*
-*/elegir a | b | c*
+*/8ball <pregunta>* — Bola 8 mágica
+*/ship @u1 @u2* — Compatibilidad
+*/dado* — Tirar un dado
+*/moneda* — Cara o cruz
+*/elegir a | b | c* — Elegir una opción
 */proyectarse* */insultar* */piropear*
-*/verdad* · */reto*""",
+*/verdad* */reto*""",
     "grupos": """✦ *GRUPOS*
 ━━━━━━━━━━━━━━━━━━
 
-*/grupo* — Info
-*/link* — Invitación
-*/admins* — Lista admins
-*/todos <texto>* — Mencionar todos
-*/abrir* · */cerrar*
-*/kick @user* — Expulsar
+*/grupo* — Información del grupo
+*/link* — Enlace de invitación
+*/admins* — Lista de administradores
+*/todos <texto>* — Mencionar a todos
+*/abrir* — Abrir el grupo
+*/cerrar* — Cerrar el grupo
+*/kick @user* — Expulsar miembro
 */limpiar [n]* — Borrar mensajes del bot
 
-_Bot y tú deben ser admin_""",
+_El bot y tú debéis ser administradores_""",
     "mod": """✦ *MODERACIÓN*
 ━━━━━━━━━━━━━━━━━━
 
-*/mod* — Estado
-*/filtro on|off* — Groserías
+*/mod* — Estado de moderación
+*/filtro on|off* — Filtro de groserías
 */spam on|off* — Anti-spam
-*/banear on|off* — Kick por spam
-*/estado* — Resumen""",
+*/banear on|off* — Expulsión por spam
+*/estado* — Resumen general""",
 }
 
 
-def get_menu(kind, category=""):
+def get_menu(kind, category="", bot_name="TAVIK BOT"):
+    name = (bot_name or "TAVIK BOT").strip() or "TAVIK BOT"
     if kind == "main":
-        return """✦ *TAVIK Bot*
+        return f"""✦ *{name}*
 ━━━━━━━━━━━━━━━━━━
 📋 *MENÚ PRINCIPAL*
 
@@ -109,66 +131,99 @@ Elige una categoría:
 ①  */stickers*  — Stickers y media
 ②  */utilidad*  — Herramientas
 ③  */relaciones* — Parejas
-④  */juegos*  — Diversión _(muchos comandos)_
+④  */juegos*  — Diversión
 ⑤  */grupo*  — Administración de grupo
 ⑥  */moderacion*  — Filtros y anti-spam
 
 ━━━━━━━━━━━━━━━━━━
-📌 */menu-global* — *Todos* los comandos en una lista
+📌 */menu-global* — Todos los comandos
 👑 */menu-admin* — Solo dueño
 📊 */estado* — Estado del bot
 
-*Actualización actual: 3.1.2*
-*Proxima actualización: 14/12/2026*
-*Revisa:* `/version` *para ver lo nuevo
-
-_¿Quieres ver absolutamente todos los comandos?_
-Escribe */menu-global*
-
+*Versión:* 3.1.2
 _Ayuda de un comando:_ */ayuda <nombre>*"""
     if kind == "category":
         return CATEGORIES.get(category, "Categoría no encontrada. Usa */menu*.")
     if kind == "global":
-        return """✦ *TAVIK Bot* · LISTA GLOBAL
+        return f"""✦ *{name}* · LISTA GLOBAL
 ━━━━━━━━━━━━━━━━━━
-Todos los comandos públicos:
 
 *STICKERS / MEDIA*
-/s  /s-a  /vrit  /qr  /cut
-/stimg  /stmp4  /toimg  /tovideo
-/vd  /vdmp3  /pin  /revelar  /tts
+*/s* — Imagen o video → sticker
+*/s-a* — Sticker animado con audio
+*/vrit <texto>* — Sticker de texto
+*/qr <texto>* — Código QR
+*/cut* — Recorte 1:1
+*/stimg* — Sticker → imagen
+*/stmp4* — Sticker → MP4 _(beta)_
+*/toimg* — A imagen
+*/tovideo* — Sticker animado → MP4
+*/vd <link>* — Descargar media
+*/vdmp3* — Video → MP3
+*/pin <texto>* — Buscar imágenes _(beta)_
+*/revelar* — Revelar “una sola vista”
+*/tts <texto>* — Texto a voz
 
 *UTILIDAD*
-/traducir  /tr  /clima  /ayuda  /creador
-/version  /menu  /menu-global  /estado
+*/traducir* — Traducir texto
+*/tr* — Alias de traducir
+*/clima <ciudad>* — Clima
+*/ayuda <cmd>* — Guía de comando
+*/creador* — Dueño del bot
+*/version* — Versión
+*/menu* — Menú principal
+*/menu-global* — Esta lista
+*/estado* — Estado ON/OFF
+*/cancel* — Cancelar operación
 
 *RELACIONES*
-/novios  /casarse  /aceptar  /rechazar
-/romper  /pareja
+*/novios @user* — Pareja al instante
+*/casarse @user* — Propuesta
+*/aceptar* — Aceptar propuesta
+*/rechazar* — Rechazar propuesta
+*/romper* — Terminar relación
+*/pareja* — Ver pareja
 
-*JUEGOS* _(hay muchos)_
-/suerte /beso /golpe /abrazo /matar
-/bailar /patada /cachetada /nalgada
-/acariciar /mordida /mirada /grito
-/bañate /duerme /estudia /come /corre
-/salta /llora /rie /saluda /despide
-/gay /simp /amor /inteligencia /pendejo
-/cringe /based /frio /calor /iq
-/rico /pobre /feo /bonito /alto /bajo
-/tonto /crack /virgen /ligon
-/8ball /ship /dado /moneda /elegir
-/proyectarse /insultar /piropear
-/verdad /reto
+*JUEGOS*
+*/suerte* */beso* */golpe* */abrazo*
+*/matar* */bailar* */patada* */cachetada*
+*/nalgada* */acariciar* */mordida*
+*/mirada* */grito* */bañate* */duerme*
+*/estudia* */come* */corre* */salta*
+*/llora* */rie* */saluda* */despide*
+*/abofetea* */empuja* */apunta*
+*/gay* */simp* */amor* */inteligencia*
+*/pendejo* */cringe* */based* */frio*
+*/calor* */iq* */rico* */pobre* */feo*
+*/bonito* */alto* */bajo* */tonto*
+*/crack* */virgen* */ligon*
+*/8ball <pregunta>* — Bola 8
+*/ship @u1 @u2* — Compatibilidad
+*/dado* */moneda* */elegir*
+*/proyectarse* */insultar* */piropear*
+*/verdad* */reto*
 
 *GRUPOS*
-/grupo /link /admins /todos
-/abrir /cerrar /kick /limpiar
+*/grupo* — Info del grupo
+*/link* — Enlace de invitación
+*/admins* — Lista de admins
+*/todos <texto>* — Mencionar todos
+*/abrir* */cerrar* — Abrir o cerrar
+*/kick @user* — Expulsar
+*/limpiar [n]* — Borrar mensajes del bot
 
 *MODERACIÓN*
-/mod /filtro /spam /banear /estado
+*/mod* — Estado
+*/filtro on|off* — Groserías
+*/spam on|off* — Anti-spam
+*/banear on|off* — Kick por spam
+*/estado* — Resumen
 
 *DUEÑO*
-/menu-admin
+*/menu-admin* — Panel de administración
+*/name-bot <nombre>* — Nombre visible
+*/stname <pack> <author>* — Pack y autor
+*/setphone <número>* — Número del bot
 
 ━━━━━━━━━━━━━━━━━━
 Categorías: */menu*"""
