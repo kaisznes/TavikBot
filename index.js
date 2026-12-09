@@ -943,20 +943,27 @@ async function extractAudioFromVideo(videoBuffer, maxSeconds) {
   fs.writeFileSync(entrada, videoBuffer)
   const t = Math.max(1, Math.min(Number(maxSeconds) || config.STICKER_DURATION, 15))
   try {
+    // Flags orientados a máxima compatibilidad con audio de stickers de WhatsApp
+    // (mono, 48 kHz, Opus, bitrate moderado, application audio/voip)
     await runFfmpeg([
       '-y', '-i', entrada,
       '-vn', '-map', '0:a:0?',
       '-t', String(t),
-      '-c:a', 'libopus', '-b:a', '48k',
-      '-ac', '1', '-ar', '48000',
+      '-c:a', 'libopus',
+      '-b:a', '48k',
+      '-ac', '1',
+      '-ar', '48000',
       '-application', 'audio',
+      '-frame_duration', '20',
       '-map_metadata', '-1',
+      '-f', 'ogg',
       salida
     ], 60000)
     if (!fs.existsSync(salida)) return null
     const audio = fs.readFileSync(salida)
     safeUnlink(entrada, salida)
     if (!audio || audio.length < 512) return null
+    // Usar la duración solicitada (el audio se truncó a t segundos)
     return { audio, seconds: t }
   } catch (e) {
     safeUnlink(entrada, salida)
@@ -1125,7 +1132,7 @@ async function sendSoundSticker(sock, jid, { sticker, audio, seconds, waveform }
     return built
   } catch (e) {
     console.error('[sendSoundSticker] nativo falló, fallback sticker+audio:', e.message || e)
-    // Fallback: sticker + nota de voz por separado
+    // Fallback: sticker + nota de voz por separado (para que el usuario no se quede sin nada)
     const stickerMsg = await sock.sendMessage(jid, { sticker }, options)
     try {
       await sock.sendMessage(jid, {
@@ -1134,7 +1141,15 @@ async function sendSoundSticker(sock, jid, { sticker, audio, seconds, waveform }
         ptt: true,
         seconds: Math.max(1, Math.round(seconds || 1))
       }, options)
-    } catch (_) {}
+      // Avisar que se usó el modo de compatibilidad
+      try {
+        await sock.sendMessage(jid, {
+          text: 'ⓘ Sticker con audio enviado en modo compatibilidad (sticker + nota de voz).'
+        }, { quoted: options.quoted || undefined })
+      } catch (_) {}
+    } catch (fallbackErr) {
+      console.error('[sendSoundSticker] fallback también falló:', fallbackErr.message || fallbackErr)
+    }
     return stickerMsg
   }
 }
@@ -2993,12 +3008,14 @@ Usa \`/menu\` o \`/menuglobal\` para la lista completa.`
               crearSticker(buffer, true)
             ])
             if (isCancelled()) throw new CancelError()
-            setProgress(80)
+            setProgress(75)
             const sticker = await agregarExif(webpRaw, true)
             if (isCancelled()) throw new CancelError()
-            setProgress(90)
+            setProgress(88)
 
             if (sound && sound.audio) {
+              // Avanzar un poco más antes del upload/relay para que no parezca trabado en 90 %
+              setProgress(92)
               await sendSoundSticker(sock, jid, {
                 sticker,
                 audio: sound.audio,
@@ -3011,11 +3028,17 @@ Usa \`/menu\` o \`/menuglobal\` para la lista completa.`
               }, { quoted: msg })
             }
             setProgress(100)
-          }, urlMatch ? 18000 : 12000)
+          }, urlMatch ? 22000 : 16000)
         } catch (e) {
           if (e?.cancelled || e?.name === 'CancelError') return
-          // sigue el catch original abajo si existe
-          await sock.sendMessage(jid, { text: 'Error /s-a: ' + (e.message || '') }, { quoted: msg })
+          // withProgress ya muestra el error en la barra; evitamos mensaje duplicado ruidoso
+          // Solo enviamos detalle extra si el mensaje de la barra es demasiado genérico
+          const detail = (e && e.message) ? String(e.message).slice(0, 180) : ''
+          if (detail && !/Error al procesar|cancel/i.test(detail)) {
+            try {
+              await sock.sendMessage(jid, { text: 'ⓘ Detalle /s-a: ' + detail }, { quoted: msg })
+            } catch (_) {}
+          }
         }
         return
       }
