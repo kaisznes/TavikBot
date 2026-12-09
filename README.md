@@ -1,4 +1,4 @@
-# TAVIK BOT
+# TAVIK BOT MULTIFUNCIÓN
 
 TAVIK es un bot de WhatsApp con comandos para grupos, juegos, stickers, herramientas multimedia, diversión y administración. Aquí tienes cómo instalarlo desde cero en Termux y cómo usar sus comandos principales.
 
