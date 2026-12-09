@@ -10,8 +10,7 @@ CATEGORIES = {
 */vrit <texto>* — Sticker texto (fondo blanco)
 */qr <texto>* — Código QR
 */cut* — Recorte cuadrado 1:1
-*/stimg* — Sticker → PNG
-*/stmp4* — Sticker → MP4
+*/stimg* — Sticker → IMG
 */toimg* — A imagen
 */tovideo* — Sticker animado → MP4
 */vd <link>* — Descargar media
