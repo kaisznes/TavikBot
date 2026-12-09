@@ -136,8 +136,7 @@ async function pythonMenu(kind, category = '') {
 
 let isStarting = false
 let wasConnected = false
-let pairingTimer = null
-let pairingInFlight = false
+let pairingAttempts = 0
 let reconnectTimer = null
 let reconnectAttempts = 0
 const soundStickerAudios = new Map()
@@ -239,7 +238,7 @@ const IMG_DAILY_USER = 30
 const IMG_DAILY_OWNER = 50
 const IMG_PER_MSG_USER = 3
 const IMG_PER_MSG_OWNER = 5
-const imgDailyUsage = new Map()
+const imgDailyUsage = new Map() 
 
 function todayKey() {
   const d = new Date()
@@ -1643,7 +1642,6 @@ async function startBot() {
   let pairingTimer = null
   let pairingInFlight = false
   let pairingStopped = false
-  let pairingAttempts = 0
 
   const MAX_PAIRING_ATTEMPTS = 4
   const PAIRING_RETRY_MS = 180000
@@ -1737,7 +1735,7 @@ async function startBot() {
       schedulePairingCode(8000)
     }
 
-
+    
     if (connection === 'close') {
       stopPairingCode()
       const statusCode = lastDisconnect?.error?.output?.statusCode
@@ -1758,7 +1756,7 @@ async function startBot() {
       }
 
       if (!reconnectTimer) {
-        const delays = [5000, 8000, 12000, 15000]
+        const delays = [5000, 10000, 15000]
         const delay = delays[Math.min(reconnectAttempts, delays.length - 1)]
 
         reconnectAttempts++
@@ -1774,6 +1772,7 @@ async function startBot() {
     } else if (connection === 'open') {
       isStarting = false
       reconnectAttempts = 0
+      pairingAttempts = 0
       stopPairingCode()
       console.log(colorText('==> Conectado a WhatsApp', 'green'))
       if (config.ANNOUNCE_ONLINE && config.ANNOUNCE_JID) {
@@ -1787,7 +1786,7 @@ async function startBot() {
     }
   })
 
-
+    
   sock.ev.on('messages.upsert', async ({ messages, type }) => {
     try {
       // Cachear medios e identificar stickers con audio de TODOS los mensajes del lote.
@@ -1937,7 +1936,7 @@ async function startBot() {
 
 • *Revision de codigo masivo*
 
-\`*Fecha de actualización*:\` 8/12/2026
+\`*Fecha de actualización*:\` 8/12/2026 
 \`*Hora*:\`: 8:09𝚙𝚖
 
 *v3.1.2*
@@ -1945,7 +1944,7 @@ async function startBot() {
 de github y activar tu propio bot gratis y personal para whatsapp!
 Redes en: \`/social\`
 
-• *Reestructura y migración a github:* Migré el bot a github donde puedes
+• *Reestructura y migración a github:* Migré el bot a github donde puedes 
 usar tu propio Bot (𝙽𝚒𝚡) Gratis
 
 • *Cambio de nombre:* Se ha cambiado por completo el nombre Freezer a Tavik
@@ -2461,7 +2460,7 @@ Usa \`/menu\` o \`/menuglobal\` para la lista completa.`
         return
       }
 
-      // ---- /cut ----
+      // ---- /cut ---- 
       if (cmd === '/cut') {
         try {
           let { target, quotedInner } = resolveQuotedMedia(msg, jid)
@@ -2809,11 +2808,11 @@ Usa \`/menu\` o \`/menuglobal\` para la lista completa.`
         const rawQuery = qParts.join(' ').trim()
         if (!rawQuery) {
           await sock.sendMessage(jid, {
-            text: 'Uso: /pin <texto> [cantidad] _(beta)_\nEj: /pin gatos 3\nMáx ' + lim.perMsg + ' por mensaje.\nLímite diario: ' + lim.daily
+            text: 'Uso: /pin <texto> [cantidad] _(beta)_\nEj: /pin gatos 3\nMáx ' + lim.perMsg + ' por mensaje.\nLímite diario: ' + lim.daily 
           }, { quoted: msg })
           return
         }
-        // /pin público: siempre modo seguro
+        // /pin público: siempre modo seguro 
         const query = (rawQuery).trim().slice(0, 180)
         const ukey = imgUsageKey(msg, jid)
         const quota = reserveImgQuota(ukey, num, ownerHere)
