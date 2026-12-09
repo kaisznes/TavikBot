@@ -1673,15 +1673,26 @@ async function startBot() {
       pairingAttempts++
 
       try {
-        const code = await sock.requestPairingCode(config.PHONE_NUMBER)
+        const phone = String(config.PHONE_NUMBER || '').replace(/\D/g, '')
+        if (!phone) {
+          console.error('==> PHONE_NUMBER vacío. No se puede pedir código de vinculación.')
+          return
+        }
+        const code = await sock.requestPairingCode(phone)
+        const pretty = String(code || '').replace(/(.{4})/g, '$1-').replace(/-$/, '')
 
         if (!pairingStopped && !sock.authState.creds.registered) {
+          console.log('')
+          console.log('========================================')
+          console.log(colorText(`  CODIGO DE VINCULACION: ${pretty || code}`, 'green'))
+          console.log('========================================')
+          console.log('En el teléfono: WhatsApp → Dispositivos vinculados')
+          console.log('→ Vincular dispositivo → Vincular con número de teléfono')
+          console.log(`Introduce el código arriba (número del bot: ${phone})`)
           console.log(
-            `==> CODIGO DE VINCULACION: ${code}`
+            `Renovaciones disponibles: ${MAX_PAIRING_ATTEMPTS - pairingAttempts}`
           )
-          console.log(
-            `==> Renovaciones disponibles: ${MAX_PAIRING_ATTEMPTS - pairingAttempts}`
-          )
+          console.log('')
         }
       } catch (err) {
         console.error('Error pidiendo código:', err?.message || err)
@@ -1700,6 +1711,12 @@ async function startBot() {
         }
       }
     }, delay)
+  }
+
+  // Si no hay sesión registrada, solicitar código de vinculación en breve
+  if (!sock.authState?.creds?.registered) {
+    console.log('==> Sesión no registrada. Se solicitará código de vinculación...')
+    schedulePairingCode(2500)
   }
 
   sock.ev.on('creds.update', saveCreds)
@@ -1728,18 +1745,18 @@ async function startBot() {
   sock.ev.on('connection.update', async (update) => {
     const { connection, lastDisconnect, qr } = update
 
+    // Pedir código de vinculación cuando la sesión aún no está registrada
     if (
       (qr || connection === 'connecting') &&
-      !sock.authState.creds.registered
+      !sock.authState?.creds?.registered
     ) {
-      schedulePairingCode(8000)
+      schedulePairingCode(2000)
     }
 
-    
     if (connection === 'close') {
-      stopPairingCode()
       const statusCode = lastDisconnect?.error?.output?.statusCode
       console.log(`==> Conexión cerrada | código: ${statusCode || 'desconocido'}`)
+      stopPairingCode()
 
       if (wasConnected && config.ANNOUNCE_OFFLINE && config.ANNOUNCE_JID) {
         try {
@@ -1750,8 +1767,27 @@ async function startBot() {
       wasConnected = false
       isStarting = false
 
+      // 401 / loggedOut = sesión inválida o cerrada en el teléfono.
+      // Borrar auth_info y reiniciar para mostrar un código de vinculación nuevo.
       if (statusCode === DisconnectReason.loggedOut || statusCode === 401) {
-        console.error('==> La sesión de WhatsApp no está autenticada. Revisa auth_info y vuelve a vincular el dispositivo.')
+        console.error(colorText('==> Sesión no autenticada (401). Limpiando auth_info...', 'yellow'))
+        try {
+          const authDir = path.join(__dirname, 'auth_info')
+          if (fs.existsSync(authDir)) {
+            fs.rmSync(authDir, { recursive: true, force: true })
+            console.log('==> Carpeta auth_info eliminada.')
+          }
+        } catch (e) {
+          console.error('==> No se pudo borrar auth_info:', e.message || e)
+        }
+        pairingAttempts = 0
+        if (!reconnectTimer) {
+          console.log(colorText('==> Reiniciando para generar código de vinculación...', 'cyan'))
+          reconnectTimer = setTimeout(() => {
+            reconnectTimer = null
+            startBot()
+          }, 2500)
+        }
         return
       }
 
