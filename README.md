@@ -312,6 +312,36 @@ Hay mas variedad de comandos para miembros y administrador, consulta `/menuadmin
 
 ---
 
+# 📜 Licencia
+
+TAVIK es un proyecto creado originalmente por su autor y distribuido bajo la licencia PolyForm Noncommercial License 1.0.0.
+
+Queremos que la comunidad tenga libertad para explorar, aprender y contribuir al crecimiento del proyecto.
+
+¿Qué puedes hacer?
+
+- Copiar y utilizar TAVIK.
+- Modificar sus comandos y funcionalidades.
+- Personalizar el código a tu gusto.
+- Crear versiones derivadas.
+- Compartir tus modificaciones públicamente y de forma gratuita.
+
+¿Qué no está permitido?
+
+- Vender TAVIK o sus versiones derivadas sin autorización.
+- Presentar el proyecto original como si fuera de tu propia creación.
+- Eliminar los avisos de derechos de autor y licencia.
+- Cambiar la licencia del código original para apropiarte de sus derechos.
+
+Reconocimiento
+
+Si creas una versión modificada, puedes reconocer tu trabajo como autor de tus propias modificaciones, pero debes mantener el reconocimiento de TAVIK como proyecto original.
+
+El objetivo de TAVIK es crecer junto a su comunidad, no limitar la creatividad de quienes quieran mejorarlo.
+
+Para conocer todas las condiciones legales, consulta el archivo "LICENSE" incluido en este repositorio.
+
+--- 
 
 **TAVIK BOT**  
 Repositorio: https://github.com/kaisznes/TavikBot
