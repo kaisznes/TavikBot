@@ -86,18 +86,13 @@ El resultado se envía de nuevo (imagen o video según el original).`,
 Uso: *responde* a un sticker con /stimg.
 Sirve para editar el sticker en otra app o guardarlo como foto.`,
 
-  stmp4: `*/stmp4* _(beta)_ — Convierte un sticker (animado) en video MP4.
+  stmp4: `*/stmp4* — Convierte un sticker (animado o no) en video MP4.
 
 Uso: *responde* a un sticker con /stmp4.
-Si el sticker tenía audio asociado (experimental), intenta incluirlo.`,
+Si el sticker tenía audio, intenta incluirlo.
+Alias: /st2mp4 · /stickervideo`,
 
-  toimg: `*/toimg* — Convierte sticker o imagen al formato de imagen normal.
 
-Uso: *responde* a un sticker o imagen con /toimg.`,
-
-  tovideo: `*/tovideo* — Convierte un sticker animado en video MP4.
-
-Uso: *responde* a un sticker animado con /tovideo.`,
 
 
 
@@ -272,17 +267,16 @@ También: /menua`,
 1 · Rápido
 2 · Normal
 3 · Estricto (uno tras otro)
-4 · Máximo (tiempos personalizables con /cdsticker y /cdmsg)`,
+4 · Máximo (tiempos personalizables con /cbsticker y /cdmsj)`,
 
-  cdsticker: `*/cdsticker <segundos>* — En modo cooldown 4, segundos mínimos entre stickers (solo dueño).`,
+  cbsticker: `*/cbsticker <segundos>* — En modo cooldown 4, segundos mínimos entre stickers (solo dueño).
+Alias: /cdsticker`,
 
-  cdmsg: `*/cdmsg <segundos>* — En modo cooldown 4, segundos entre comandos normales (solo dueño).`,
+  cdmsj: `*/cdmsj <segundos>* — En modo cooldown 4, segundos entre comandos normales (solo dueño).
+Alias: /cdmsg`,
 
-  botoff: `*/botoff* — Desactiva el bot *en este grupo* (solo dueño).
-
-Los miembros dejan de recibir respuestas hasta /boton.`,
-
-  boton: `*/boton* — Reactiva el bot en este grupo (solo dueño).`,
+  bot: `*/bot on|off* — Activa o desactiva el bot *en este grupo* (solo dueño).
+También: /boton · /botoff`,
 
   grupos: `*/grupos* — Lista los grupos donde el bot está desactivado (solo dueño).`,
 
