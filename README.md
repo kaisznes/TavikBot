@@ -295,7 +295,17 @@ Lee el mensaje completo. No uses `git reset --hard`, `git clean` ni `git push --
 
 ---
 
-# COMANDOS DE ADMINES
+# Que hacer si la app se cierra en segundo plano
+
+Si la app se cierra o el bot no funciona cuando sales prueba estás distintas formas (la última te la va a garantizar al 90%):
+
+1. Entra a ajustes > apps > termux > Bateria > permitir procesos en segundo plano.
+
+2. Si no te sirvió la primera, en termux al terminar la instalación te pedirá aceptar procesos en segundo plano.
+
+3. La opción definitiva, deja presionado la pantalla en el menú de tu teléfono, selecciona widgets, entre las aplicaciones selecciona termux y agrega un widgets de termux en tu pantalla principal, así se mantendrá activa.
+
+# COMANDOS DE ADMINISTRADORES
 
 | Comando | Qué hace |
 |---|---|
