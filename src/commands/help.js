@@ -240,22 +240,29 @@ Si no recuerdas el nombre exacto, escribe /ayuda y una parte del nombre.`,
   menu: `*/menu* — Menú por *categorías*.
 
 Te muestra las secciones:
-• /m-stickers · /m-utilidad · /m-relaciones
-• /m-juegos · /m-grupos · /m-mod
+• /creacion · /herramientas · /vinculos
+• /diversion · /comunidad · /seguridad
 
 Desde ahí eliges la categoría que quieras ver.`,
 
-  menuglobal: `*/menuglobal* — Lista *completa* de todos los comandos del bot.
+  menuglobal: `*/menuglobal* · */menu-global* — Lista *completa* de todos los comandos del bot.
 
-Envía la imagen de Tavik junto con el listado global bien organizado.
+Listado global bien organizado por categorías.
 También funciona: /menúglobal · /globalmenu · /menug`,
 
-  'm-stickers': `*/m-stickers* — Lista de comandos de stickers y media.`,
-  'm-utilidad': `*/m-utilidad* — Lista de comandos de utilidad.`,
-  'm-relaciones': `*/m-relaciones* — Lista de comandos de relaciones.`,
-  'm-juegos': `*/m-juegos* — Lista de comandos de juegos y diversión.`,
-  'm-grupos': `*/m-grupos* — Lista de comandos de grupo.`,
-  'm-mod': `*/m-mod* — Lista de comandos de moderación.`,
+  creacion: `*/creacion* — Lista de comandos de stickers y media.`,
+  herramientas: `*/herramientas* — Lista de comandos de utilidad.`,
+  vinculos: `*/vinculos* — Lista de comandos de relaciones.`,
+  diversion: `*/diversion* — Lista de comandos de juegos y diversión.`,
+  comunidad: `*/comunidad* — Lista de comandos de grupo.`,
+  seguridad: `*/seguridad* — Lista de comandos de moderación.`,
+
+  'm-stickers': `*/m-stickers* — Alias de /creacion.`,
+  'm-utilidad': `*/m-utilidad* — Alias de /herramientas.`,
+  'm-relaciones': `*/m-relaciones* — Alias de /vinculos.`,
+  'm-juegos': `*/m-juegos* — Alias de /diversion.`,
+  'm-grupos': `*/m-grupos* — Alias de /comunidad.`,
+  'm-mod': `*/m-mod* — Alias de /seguridad.`,
 
   menuadmin: `*/menuadmin* — Menú de administrador (solo dueño del bot).
 
@@ -308,7 +315,7 @@ async function handleHelp(cmd, msg, sock, jid, args, texto) {
     const key = normalizeKey(args[1] || '')
     if (!key) {
       await sock.sendMessage(jid, {
-        text: `🤖 *Mini guía del bot*\n\nPregúntame por un comando:\n• /ayuda s\n• /ayuda casarse\n• /ayuda cooldown\n• /ayuda traducir\n\nO usa:\n• */menu* → categorías\n• */menuglobal* → lista completa`
+        text: `🤖 *Mini guía del bot*\n\nPregúntame por un comando:\n• /ayuda s\n• /ayuda casarse\n• /ayuda cooldown\n• /ayuda traducir\n\nO usa:\n• */menu* → categorías\n• */menu-global* → lista completa`
       }, { quoted: msg })
       return true
     }
