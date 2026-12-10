@@ -332,7 +332,10 @@ async function handleHelp(cmd, msg, sock, jid, args, texto) {
   }
 
   // Preguntas en lenguaje natural ligeras
-  if (cmd === '/bot' || texto.toLowerCase().startsWith('como uso') || texto.toLowerCase().startsWith('cómo uso')) {
+  // OJO: /bot on|off lo maneja index.js — no interceptar esos casos
+  const botSub = String(args[1] || '').toLowerCase()
+  const isBotToggle = cmd === '/bot' && ['on', 'off', 'activado', 'apagado', '1', '0'].includes(botSub)
+  if (!isBotToggle && (cmd === '/bot' || texto.toLowerCase().startsWith('como uso') || texto.toLowerCase().startsWith('cómo uso'))) {
     const q = texto.toLowerCase()
     let key = null
     for (const k of Object.keys(HELP_DB)) {
@@ -344,7 +347,7 @@ async function handleHelp(cmd, msg, sock, jid, args, texto) {
     }
     if (cmd === '/bot') {
       await sock.sendMessage(jid, {
-        text: '🤖 Soy la guía del bot.\nUsa */ayuda <comando>* o */menu*.'
+        text: '🤖 Soy la guía del bot.\nUsa */ayuda <comando>* o */menu*.\n\nPara activar/desactivar en un grupo:\n• `/bot on`\n• `/bot off`'
       }, { quoted: msg })
       return true
     }
