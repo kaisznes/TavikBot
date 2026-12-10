@@ -52,52 +52,21 @@ La primera vez que ejecutes `bash start.sh`, si todavía no existe la configurac
 2. **¿El dueño es el mismo número? (s/n):** escribe `s` si tu número de propietario es el mismo que el del bot. Si es diferente, escribe `n`.
 3. Si respondiste `n`, TAVIK te pedirá el **Número de DUEÑO**. Escribe el número que tendrá los permisos de propietario.
 
-Introduce los números con el código del país, pero **sin el signo `+`, espacios ni guiones**. Ejemplo ficticio: `584141908969`.
+Introduce los números con el código del país, pero **sin el signo `+`, espacios ni guiones**. Ejemplo ficticio: `5550001234567`.
 
 TAVIK guardará esos datos automáticamente en `settings.json`. Después mostrará el código de vinculación para conectar la cuenta de WhatsApp del bot. Sigue las indicaciones que aparezcan en Termux.
 
 ## 4. Cambiar un número más adelante
 
-No existe un comando de WhatsApp para cambiar estos números: se modifica la configuración local desde Termux.
+Si quieres vincular TAVIK con otro número de teléfono, utiliza el siguiente comando desde Termux:
 
-Primero detén TAVIK con `Ctrl + C`. Desde la carpeta `TavikBot`, ejecuta:
+cd ~/TavikBot && echo '{"PHONE_NUMBER":"","OWNERS":[]}' > settings.json && bash start.sh
 
-```bash
-nano settings.json
-```
+Esto dejará vacíos los campos "PHONE_NUMBER" y "OWNERS". Al iniciar TAVIK, se solicitará nuevamente la configuración inicial y podrás introducir el nuevo número y realizar el proceso de vinculación mediante el código correspondiente.
 
-Dentro del archivo encontrarás estos campos:
+Importante: No basta con escribir directamente otro número en "settings.json", ya que TAVIK podría continuar utilizando la sesión de WhatsApp que estaba vinculada anteriormente.
 
-- `PHONE_NUMBER`: número de WhatsApp que usa el bot.
-- `OWNERS`: lista de números que tienen permisos de propietario.
-
-Ejemplo ficticio:
-
-```json
-{
-  "PHONE_NUMBER": "584141908969",
-  "OWNERS": ["584141908969"]
-}
-```
-
-Cambia únicamente el valor que corresponda:
-
-- **Si cambió el número del dueño, pero la cuenta del bot sigue siendo la misma:** deja `PHONE_NUMBER` como está y cambia el número dentro de `OWNERS`.
-- **Si cambió la cuenta de WhatsApp del bot:** cambia `PHONE_NUMBER` por el nuevo número. Si el dueño también cambió, actualiza además `OWNERS`.
-
-Escribe los números con código de país y solo dígitos. No borres las demás opciones del archivo.
-
-Para guardar en nano: pulsa `Ctrl + O`, luego `Enter` y finalmente `Ctrl + X`.
-
-Después puedes volver a iniciar con:
-
-```bash
-bash start.sh
-```
-
-**Aviso si cambiaste la cuenta del BOT:** `auth_info` conserva la sesión de WhatsApp que ya se vinculó. Cambiar `PHONE_NUMBER` por sí solo no garantiza que se desvincule la cuenta anterior ni que se genere una sesión nueva. No borres `auth_info` a ciegas: contiene la sesión y conviene confirmar primero el procedimiento adecuado para migrar la cuenta. Cambiar solamente el número del dueño no requiere volver a vincular WhatsApp.
-
-No compartas `settings.json` ni la carpeta `auth_info`: contienen datos privados.
+Este procedimiento permite volver a iniciar el proceso de vinculación sin tener que modificar manualmente el código del bot.
 
 ## 5. Iniciar TAVIK
 
@@ -173,8 +142,8 @@ Algunos comandos que puedes encontrar:
 | `/stimg` | Convierte en imagen un sticker al que respondas. |
 | `/stmp4` | Intenta convertir en video un sticker al que respondas (beta). |
 | `/cut` | Recorta a formato cuadrado el medio al que respondas. |
-| `/pin` | Busca imágenes; consulta el menú para ver su uso y límites. |
-| `/vd` | Descarga contenido de enlaces compatibles si `yt-dlp` está instalado. |
+| `/pin` | Busca imágenes; consulta el menú para ver su uso y límites. (beta)|
+| `/vd <link>` | Descarga contenido de enlaces compatibles si `yt-dlp` está instalado en termux. |
 
 Algunos comandos son exclusivos del propietario o de administradores, y otros solo funcionan al responder a una imagen, video o sticker. El menú del propio bot muestra la lista más fiable y la forma de usar cada comando de la versión instalada.
 
