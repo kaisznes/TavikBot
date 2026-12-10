@@ -38,7 +38,14 @@ const PROYECTARSE = [
   'Cuando te vuelves electricista pero ni asi logras conectar con ella',
   'seré mecánico y aún así no puedo reparar el vacío qué me dejo.',
   'para que sirve estudiar inglés si hablábamos el mismo idioma y no nos supimos entender...',
-  'Te salio en para ti✔️Ella nunca fue para ti❌️.'
+  'Te salio en para ti✔️Ella nunca fue para ti❌️.',
+  'Tantos organos y solo la necesito a ella para vivir...',
+  'Ya me aburrí de proyectarme, como ella se aburrió de mí…',
+  'Tener ese amigo❌, ser ese amigo ❌, que te vea como amigo✅',
+  'Cuando te alejas de todos pero ves que les va mejor sin ti.',
+  'Soy como la orilla de la pizza, no le gusto a nadie.',
+  'So como la "H” tengo un lugar pero nadie nota que existo',
+  '¿¿¿se saben el chiste de Pocoyo??? pues ella se fue con alguien que no era yo...'  
 ]
 
 function pctBar(n) {
