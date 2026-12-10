@@ -853,8 +853,7 @@ async function stickerToImage(webpBuffer) {
 
 /**
  * Separa un WebP animado en frames individuales (ANMF → WebP estáticos).
- * FFmpeg en muchas builds de Termux/Linux NO decodifica ANIM/ANMF; por eso
- * extraemos los frames a mano y luego los ensamblamos a MP4.
+ * FFmpeg en muchas builds NO decodifica ANIM/ANMF; extraemos a mano.
  */
 function extractAnimatedWebpFrames(webpBuffer) {
   const buf = limpiarEncabezadoWebp(webpBuffer)
@@ -865,9 +864,7 @@ function extractAnimatedWebpFrames(webpBuffer) {
   let offset = 12
   let canvasW = 0
   let canvasH = 0
-  let bgColor = 0
   let loopCount = 0
-  let isAnim = false
 
   while (offset + 8 <= buf.length) {
     const fourcc = buf.subarray(offset, offset + 4).toString('ascii')
@@ -877,15 +874,10 @@ function extractAnimatedWebpFrames(webpBuffer) {
     if (dataEnd > buf.length) break
 
     if (fourcc === 'VP8X' && size >= 10) {
-      const flags = buf[dataStart]
-      isAnim = !!(flags & 0x02)
-      // canvas size = 24-bit + 1
       canvasW = 1 + (buf[dataStart + 4] | (buf[dataStart + 5] << 8) | (buf[dataStart + 6] << 16))
       canvasH = 1 + (buf[dataStart + 7] | (buf[dataStart + 8] << 8) | (buf[dataStart + 9] << 16))
     } else if (fourcc === 'ANIM' && size >= 6) {
-      bgColor = buf.readUInt32LE(dataStart)
       loopCount = buf.readUInt16LE(dataStart + 4)
-      isAnim = true
     } else if (fourcc === 'ANMF' && size >= 16) {
       const frameX = 2 * (buf[dataStart] | (buf[dataStart + 1] << 8) | (buf[dataStart + 2] << 16))
       const frameY = 2 * (buf[dataStart + 3] | (buf[dataStart + 4] << 8) | (buf[dataStart + 5] << 16))
@@ -893,52 +885,64 @@ function extractAnimatedWebpFrames(webpBuffer) {
       const frameH = 1 + (buf[dataStart + 9] | (buf[dataStart + 10] << 8) | (buf[dataStart + 11] << 16))
       const duration = buf[dataStart + 12] | (buf[dataStart + 13] << 8) | (buf[dataStart + 14] << 16)
       const frameFlags = buf[dataStart + 15]
-      // payload: nested chunks (ALPH / VP8 / VP8L)
-      let payload = buf.subarray(dataStart + 16, dataEnd)
-      // local chunks may need padding alignment when building RIFF
-      // Build a minimal single-frame WebP for this frame payload
-      const hasAlpha = payload.length >= 4 && payload.subarray(0, 4).toString() === 'ALPH'
-      // VP8X for this frame
-      const vp8xFlags = hasAlpha ? 0x10 : 0x00
+      // Tamaño real del payload sin el padding del chunk RIFF
+      const payloadSize = size - 16
+      let payload = buf.subarray(dataStart + 16, dataStart + 16 + payloadSize)
+
+      // Detectar alpha en los sub-chunks del frame
+      let hasAlpha = false
+      let po = 0
+      while (po + 8 <= payload.length) {
+        const fcc = payload.subarray(po, po + 4).toString('ascii')
+        const psz = payload.readUInt32LE(po + 4)
+        if (fcc === 'ALPH') hasAlpha = true
+        po += 8 + psz + (psz % 2)
+      }
+
       const vp8x = Buffer.alloc(10)
-      vp8x[0] = vp8xFlags
+      vp8x[0] = hasAlpha ? 0x10 : 0x00
       const w1 = frameW - 1
       const h1 = frameH - 1
       vp8x[4] = w1 & 0xff; vp8x[5] = (w1 >> 8) & 0xff; vp8x[6] = (w1 >> 16) & 0xff
       vp8x[7] = h1 & 0xff; vp8x[8] = (h1 >> 8) & 0xff; vp8x[9] = (h1 >> 16) & 0xff
 
-      // pad payload to even
-      let bodyParts = [Buffer.from('VP8X'), Buffer.alloc(4), vp8x]
-      bodyParts[1].writeUInt32LE(vp8x.length, 0)
-      // append payload chunks as-is (already chunked)
+      const vp8xSize = Buffer.alloc(4)
+      vp8xSize.writeUInt32LE(10, 0)
+      // payload ya viene con padding interno de sub-chunks; alinear a par
       let pay = Buffer.from(payload)
-      if (pay.length % 2 === 1) pay = Buffer.concat([pay, Buffer.from([0])])
-      bodyParts.push(pay)
+      if (pay.length % 2 === 1) pay = Buffer.concat([pay, Buffer.alloc(1)])
 
-      const body = Buffer.concat(bodyParts)
-      const riffSize = 4 + body.length
+      const body = Buffer.concat([
+        Buffer.from('VP8X'), vp8xSize, vp8x,
+        pay
+      ])
       const header = Buffer.alloc(12)
       header.write('RIFF', 0)
-      header.writeUInt32LE(riffSize, 4)
+      header.writeUInt32LE(4 + body.length, 4)
       header.write('WEBP', 8)
-      const frameWebp = Buffer.concat([header, body])
       frames.push({
-        webp: frameWebp,
-        durationMs: duration || 100,
+        webp: Buffer.concat([header, body]),
+        durationMs: Math.max(20, duration || 100),
         x: frameX,
         y: frameY,
         w: frameW,
         h: frameH,
-        dispose: !!(frameFlags & 1),
-        blend: !(frameFlags & 2)
+        dispose: !!(frameFlags & 1), // 1 = dispose to background after draw
+        blend: !(frameFlags & 2)     // 0 = alpha-blend, 1 = replace
       })
     }
 
-    offset = dataEnd + (size % 2) // pad to even
+    offset = dataEnd + (size % 2)
   }
 
   if (!frames.length) return null
-  return { frames, canvasW: canvasW || frames[0].w, canvasH: canvasH || frames[0].h, loopCount, isAnim: true }
+  return {
+    frames,
+    canvasW: canvasW || frames[0].w,
+    canvasH: canvasH || frames[0].h,
+    loopCount,
+    isAnim: true
+  }
 }
 
 async function stickerToMp4(webpBuffer, audioBuffer) {
@@ -995,77 +999,138 @@ async function stickerToMp4(webpBuffer, audioBuffer) {
     return result
   }
   let lastError = ''
-
   const maxDur = Math.max(2, Math.min(Number(config.STICKER_DURATION) || 8, 12))
 
-  const muxVideoArgs = (videoInputArgs, durationSec) => {
-    const args = ['-y', '-hide_banner', '-loglevel', 'error', ...videoInputArgs]
-    if (audioPath) args.push('-i', audioPath)
-    args.push('-map', '0:v:0')
-    if (audioPath) args.push('-map', '1:a:0?')
-    else args.push('-an')
-    args.push(
-      '-t', String(durationSec),
-      '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p',
-      '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p',
-      '-movflags', '+faststart'
-    )
-    if (audioPath) args.push('-c:a', 'aac', '-b:a', '96k', '-shortest')
-    args.push(salida)
-    return args
-  }
+  const even = (n) => Math.max(2, n - (n % 2))
 
   try {
-    // === Estrategia A: extraer frames ANMF manualmente (la más fiable) ===
+    // === A: frames ANMF + composición en canvas (evita bloques por frames parciales) ===
     try {
       const srcBuf = fs.readFileSync(inputWebp)
       const parsed = extractAnimatedWebpFrames(srcBuf)
       if (parsed && parsed.frames.length) {
         fs.mkdirSync(framesDir, { recursive: true })
-        const pngFiles = []
+        const cw = even(parsed.canvasW || parsed.frames[0].w || 512)
+        const ch = even(parsed.canvasH || parsed.frames[0].h || 512)
+
+        // Canvas negro/transparente de fondo
+        const canvas0 = path.join(framesDir, 'canvas.png')
+        await runFfmpeg([
+          '-y', '-hide_banner', '-loglevel', 'error',
+          '-f', 'lavfi', '-i', `color=c=black@0.0:s=${cw}x${ch}:d=0.04`,
+          '-frames:v', '1', canvas0
+        ], 20000)
+
+        let canvasPath = canvas0
+        const composed = []
         let totalMs = 0
+
         for (let i = 0; i < parsed.frames.length; i++) {
           const fr = parsed.frames[i]
-          const wPath = path.join(framesDir, `f_${String(i).padStart(3, '0')}.webp`)
-          const pPath = path.join(framesDir, `f_${String(i).padStart(3, '0')}.png`)
+          const wPath = path.join(framesDir, `p_${String(i).padStart(3, '0')}.webp`)
+          const patchPng = path.join(framesDir, `p_${String(i).padStart(3, '0')}.png`)
+          const outPng = path.join(framesDir, `c_${String(i).padStart(3, '0')}.png`)
           fs.writeFileSync(wPath, fr.webp)
-          // Convertir frame estático WebP → PNG (ffmpeg SÍ lee WebP estático)
+
+          // Parche → PNG
           try {
             await runFfmpeg([
               '-y', '-hide_banner', '-loglevel', 'error',
-              '-i', wPath, '-frames:v', '1', '-update', '1', pPath
+              '-i', wPath, '-frames:v', '1', '-update', '1', patchPng
             ], 20000)
           } catch (_) {
-            try {
-              await runBin('dwebp', [wPath, '-o', pPath], 15000)
-            } catch (__) {}
+            try { await runBin('dwebp', [wPath, '-o', patchPng], 15000) } catch (__) {}
           }
-          if (fs.existsSync(pPath) && fs.statSync(pPath).size > 40) {
-            pngFiles.push({ file: pPath, durationMs: Math.max(30, fr.durationMs || 100) })
-            totalMs += Math.max(30, fr.durationMs || 100)
+          if (!fs.existsSync(patchPng) || fs.statSync(patchPng).size < 40) continue
+
+          const x = Math.max(0, fr.x | 0)
+          const y = Math.max(0, fr.y | 0)
+          // blend=1 → replace (sin alpha), blend=0 → alpha blend
+          const overlayFilter = fr.blend
+            ? `[0:v][1:v]overlay=${x}:${y}:format=auto[v]`
+            : `[0:v][1:v]overlay=${x}:${y}:format=auto:shortest=1[v]`
+
+          try {
+            await runFfmpeg([
+              '-y', '-hide_banner', '-loglevel', 'error',
+              '-i', canvasPath, '-i', patchPng,
+              '-filter_complex', overlayFilter,
+              '-map', '[v]', '-frames:v', '1', outPng
+            ], 25000)
+          } catch (e) {
+            // Si falla overlay, usar el parche escalado al canvas
+            try {
+              await runFfmpeg([
+                '-y', '-hide_banner', '-loglevel', 'error',
+                '-i', patchPng,
+                '-vf', `scale=${cw}:${ch}:force_original_aspect_ratio=decrease,pad=${cw}:${ch}:(ow-iw)/2:(oh-ih)/2:color=0x00000000`,
+                '-frames:v', '1', outPng
+              ], 20000)
+            } catch (_) {
+              lastError = e.message || String(e)
+              continue
+            }
+          }
+
+          if (fs.existsSync(outPng) && fs.statSync(outPng).size > 40) {
+            composed.push({ file: outPng, durationMs: fr.durationMs })
+            totalMs += fr.durationMs
+            // dispose: tras mostrar, limpiar región o canvas completo
+            if (fr.dispose) {
+              const cleared = path.join(framesDir, `clr_${i}.png`)
+              await runFfmpeg([
+                '-y', '-hide_banner', '-loglevel', 'error',
+                '-f', 'lavfi', '-i', `color=c=black@0.0:s=${cw}x${ch}:d=0.04`,
+                '-frames:v', '1', cleared
+              ], 15000)
+              canvasPath = cleared
+            } else {
+              canvasPath = outPng
+            }
           }
         }
 
-        if (pngFiles.length >= 1) {
-          // Lista de concat demuxer con duraciones reales
+        if (composed.length >= 1) {
+          // Lista concat con duraciones reales del sticker
           const listFile = path.join(framesDir, 'list.txt')
           const lines = []
-          for (const pf of pngFiles) {
-            const esc = pf.file.replace(/'/g, "'\\''")
-            lines.push(`file '${esc}'`)
-            lines.push(`duration ${(pf.durationMs / 1000).toFixed(3)}`)
+          // Si hay audio más largo, repetir el ciclo de animación
+          const targetMs = audioPath ? maxDur * 1000 : Math.min(maxDur * 1000, Math.max(totalMs, 400))
+          let acc = 0
+          let guard = 0
+          while (acc < targetMs && guard < 400) {
+            for (const pf of composed) {
+              const esc = pf.file.replace(/'/g, "'\\''")
+              lines.push(`file '${esc}'`)
+              lines.push(`duration ${(pf.durationMs / 1000).toFixed(3)}`)
+              acc += pf.durationMs
+              guard++
+              if (acc >= targetMs) break
+            }
           }
-          // última imagen se repite sin duration según regla concat
-          const last = pngFiles[pngFiles.length - 1].file.replace(/'/g, "'\\''")
+          const last = composed[composed.length - 1].file.replace(/'/g, "'\\''")
           lines.push(`file '${last}'`)
           fs.writeFileSync(listFile, lines.join('\n'))
 
-          const durSec = audioPath
-            ? maxDur
-            : Math.min(maxDur, Math.max(0.5, totalMs / 1000))
-          await runFfmpeg(muxVideoArgs([
+          const durSec = audioPath ? maxDur : Math.min(maxDur, Math.max(0.4, acc / 1000))
+          const args = [
+            '-y', '-hide_banner', '-loglevel', 'error',
             '-f', 'concat', '-safe', '0', '-i', listFile
-          ], durSec), 90000)
+          ]
+          if (audioPath) args.push('-i', audioPath)
+          args.push('-map', '0:v:0')
+          if (audioPath) args.push('-map', '1:a:0?')
+          else args.push('-an')
+          args.push(
+            '-t', String(durSec),
+            '-vf', `scale=${cw}:${ch}:flags=lanczos,format=yuv420p`,
+            '-r', '20',
+            '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p',
+            '-movflags', '+faststart'
+          )
+          if (audioPath) args.push('-c:a', 'aac', '-b:a', '128k', '-shortest')
+          args.push(salida)
+          await runFfmpeg(args, 120000)
           if (validOutput()) return readOutput()
         }
       }
@@ -1074,7 +1139,7 @@ async function stickerToMp4(webpBuffer, audioBuffer) {
       safeUnlink(salida)
     }
 
-    // === Estrategia B: ffmpeg directo (solo si el build soporta WebP animado) ===
+    // === B: ffmpeg directo (si el build soporta WebP animado) ===
     try {
       const args = ['-y', '-hide_banner', '-loglevel', 'error', '-i', inputWebp]
       if (audioPath) args.push('-i', audioPath)
@@ -1083,11 +1148,11 @@ async function stickerToMp4(webpBuffer, audioBuffer) {
       else args.push('-an')
       args.push(
         '-t', String(maxDur),
-        '-vf', 'fps=12,scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p',
-        '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p',
+        '-vf', 'fps=15,scale=trunc(iw/2)*2:trunc(ih/2)*2:flags=lanczos,format=yuv420p',
+        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p',
         '-movflags', '+faststart'
       )
-      if (audioPath) args.push('-c:a', 'aac', '-b:a', '96k', '-shortest')
+      if (audioPath) args.push('-c:a', 'aac', '-b:a', '128k', '-shortest')
       args.push(salida)
       await runFfmpeg(args, 90000)
       if (validOutput()) return readOutput()
@@ -1096,7 +1161,7 @@ async function stickerToMp4(webpBuffer, audioBuffer) {
       safeUnlink(salida)
     }
 
-    // === Estrategia C: un solo frame estático (stimg-like) → video corto ===
+    // === C: un solo frame estático → video corto ===
     try {
       let gotPng = false
       try {
@@ -1110,7 +1175,6 @@ async function stickerToMp4(webpBuffer, audioBuffer) {
         ], 30000)
         gotPng = fs.existsSync(pngPath) && fs.statSync(pngPath).size > 40
       }
-      // Si el demuxer falla por ANIM, intentar primer ANMF extraído
       if (!gotPng) {
         const parsed = extractAnimatedWebpFrames(fs.readFileSync(inputWebp))
         if (parsed && parsed.frames[0]) {
@@ -1136,11 +1200,11 @@ async function stickerToMp4(webpBuffer, audioBuffer) {
       else args.push('-an')
       args.push(
         '-t', audioPath ? String(maxDur) : '2',
-        '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p',
-        '-r', '8', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p',
+        '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2:flags=lanczos,format=yuv420p',
+        '-r', '15', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p',
         '-movflags', '+faststart'
       )
-      if (audioPath) args.push('-c:a', 'aac', '-b:a', '96k', '-shortest')
+      if (audioPath) args.push('-c:a', 'aac', '-b:a', '128k', '-shortest')
       args.push(salida)
       await runFfmpeg(args, 60000)
       if (validOutput()) return readOutput()
@@ -3402,10 +3466,16 @@ Usa \`/menu\` o \`/menuglobal\` para la lista completa.`
       // ---- /limpiar (borrar mensajes del bot / chat) ----
       if (cmd === '/limpiar') {
         if (!ownerHere && jid.endsWith('@g.us')) {
-          // en grupo: solo dueño o admin del grupo
+          // en grupo: solo dueño o admin del grupo (match tolerante a @lid / dispositivo)
           try {
             const meta = await sock.groupMetadata(jid)
-            const p = meta.participants?.find(x => (x.id === user || x.id === msg.key.participant))
+            const dig = (j) => String(j || '').replace(/@.*$/, '').split(':')[0].replace(/\D/g, '')
+            const candidates = [user, msg.key.participant, msg.key.participantAlt, msg.key.participantPn].filter(Boolean)
+            const candDigits = candidates.map(dig).filter(Boolean)
+            const p = (meta.participants || []).find(x => {
+              const xd = dig(x.id)
+              return candidates.includes(x.id) || candDigits.some(d => d && xd && (d === xd || d.endsWith(xd) || xd.endsWith(d)))
+            })
             if (!p || (p.admin !== 'admin' && p.admin !== 'superadmin')) {
               await sock.sendMessage(jid, { text: 'Solo admins pueden usar /limpiar.' }, { quoted: msg })
               return
