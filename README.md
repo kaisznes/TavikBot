@@ -83,7 +83,9 @@ TAVIK guardará esos datos automáticamente en `settings.json`. Después mostrar
 
 Si quieres vincular TAVIK con otro número de teléfono, utiliza el siguiente comando desde Termux:
 
+```bash
 cd ~/TavikBot && echo '{"PHONE_NUMBER":"","OWNERS":[]}' > settings.json && bash start.sh
+```
 
 Esto dejará vacíos los campos "PHONE_NUMBER" y "OWNERS". Al iniciar TAVIK, se solicitará nuevamente la configuración inicial y podrás introducir el nuevo número y realizar el proceso de vinculación mediante el código correspondiente.
 
