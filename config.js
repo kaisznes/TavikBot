@@ -81,15 +81,22 @@ function getCooldownConfig() {
       return { stickerMs: 3000, msgMs: 0, sequential: false, label: '1 · Rápido' }
     case 2:
       return { stickerMs: 8000, msgMs: 0, sequential: false, label: '2 · Normal' }
-    case 3:
-      return { stickerMs: 12000, msgMs: 4000, sequential: true, label: '3 · Estricto' }
-    case 4:
+    case 3: {
+      // En modo estricto, mensajes y stickers comparten el mismo ritmo (lo que tarda el bot)
+      const ms = Math.max(8000, (STICKER_DURATION || 8) * 1000)
+      return { stickerMs: ms, msgMs: ms, sequential: true, label: '3 · Estricto' }
+    }
+    case 4: {
+      // En máximo, ambos usan la duración configurada (cbsticker / cdmsj)
+      const stk = Math.max(5000, CD_STICKER_SEC * 1000)
+      const msg = Math.max(2000, CD_MSG_SEC * 1000)
       return {
-        stickerMs: Math.max(5000, CD_STICKER_SEC * 1000),
-        msgMs: Math.max(2000, CD_MSG_SEC * 1000),
+        stickerMs: stk,
+        msgMs: msg,
         sequential: true,
         label: `4 · Máximo (${CD_STICKER_SEC}s stk / ${CD_MSG_SEC}s msg)`
       }
+    }
     default:
       return { stickerMs: 8000, msgMs: 0, sequential: false, label: '2 · Normal' }
   }

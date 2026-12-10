@@ -1,7 +1,7 @@
 'use strict'
 
 /**
- * TAVIK Bot — v3.2.1
+ * TAVIK Bot — v3.3.1
  * Modular: stickers, juegos, relaciones, grupos, moderación, cooldown, ayuda, VIP, developer
  * Menú reestructurado: /menu (categorías) + /menuglobal
  */
@@ -679,51 +679,50 @@ async function agregarExifText(webpBuffer) {
  */
 const MAX_STICKER_BYTES = 950 * 1024 // ~950 KB para dejar margen bajo 1 MB
 
-function crearSticker(buffer, isAnimated = false) {
+function crearSticker(buffer, isAnimated = false, onProgress) {
   return new Promise(async (resolve, reject) => {
     const entrada = tempPath('in', isAnimated ? '.mp4' : '.img')
     const salida = tempPath('out', '.webp')
     try {
       fs.writeFileSync(entrada, buffer)
 
-      // Pasadas: [size, quality, fps]
-      // Se va bajando calidad y resolución hasta quedar bajo el límite.
+      // Menos pasadas, más agresivas: evita quedarse colgado en 90 % por 7 llamadas a ffmpeg.
       const passes = isAnimated
         ? [
-            { size: 512, q: 45, fps: 10 },
-            { size: 512, q: 35, fps: 10 },
-            { size: 480, q: 30, fps: 8 },
-            { size: 400, q: 25, fps: 8 },
-            { size: 360, q: 20, fps: 7 },
-            { size: 320, q: 18, fps: 6 },
-            { size: 280, q: 15, fps: 6 }
+            { size: 512, q: 40, fps: 10 },
+            { size: 480, q: 28, fps: 8 },
+            { size: 400, q: 22, fps: 7 },
+            { size: 320, q: 16, fps: 6 }
           ]
         : [
-            { size: 512, q: 75 },
-            { size: 512, q: 60 },
+            { size: 512, q: 70 },
             { size: 480, q: 50 },
-            { size: 400, q: 40 },
-            { size: 360, q: 30 },
-            { size: 320, q: 25 },
-            { size: 280, q: 20 }
+            { size: 400, q: 35 },
+            { size: 320, q: 22 }
           ]
 
       let lastBuffer = null
       let lastError = null
+      const total = passes.length
 
-      for (const pass of passes) {
+      for (let i = 0; i < passes.length; i++) {
+        const pass = passes[i]
+        if (typeof onProgress === 'function') {
+          try { onProgress(55 + Math.round((i / total) * 25)) } catch (_) {}
+        }
         const filtro =
           `scale=${pass.size}:${pass.size}:force_original_aspect_ratio=decrease,` +
           `pad=${pass.size}:${pass.size}:(ow-iw)/2:(oh-ih)/2:color=0x00000000,format=rgba`
 
         const args = isAnimated
           ? [
-              '-y', '-i', entrada,
+              '-y', '-hide_banner', '-loglevel', 'error',
+              '-i', entrada,
               '-t', String(config.STICKER_DURATION),
               '-vf', `fps=${pass.fps},${filtro}`,
               '-vcodec', 'libwebp',
               '-lossless', '0',
-              '-compression_level', '6',
+              '-compression_level', '4',
               '-q:v', String(pass.q),
               '-loop', '0',
               '-an',
@@ -731,29 +730,30 @@ function crearSticker(buffer, isAnimated = false) {
               salida
             ]
           : [
-              '-y', '-i', entrada,
+              '-y', '-hide_banner', '-loglevel', 'error',
+              '-i', entrada,
               '-vf', filtro,
               '-vcodec', 'libwebp',
               '-lossless', '0',
-              '-compression_level', '6',
+              '-compression_level', '4',
               '-q:v', String(pass.q),
               '-an',
+              '-frames:v', '1',
               salida
             ]
 
         try {
-          await runFfmpeg(args)
+          // Timeout más generoso en animados para no abortar a medias
+          await runFfmpeg(args, isAnimated ? 55000 : 35000)
           if (!fs.existsSync(salida) || fs.statSync(salida).size < 80) {
             lastError = new Error('WebP vacío')
             continue
           }
           lastBuffer = fs.readFileSync(salida)
-          // Si ya está bajo el límite, listo
           if (lastBuffer.length <= MAX_STICKER_BYTES) {
             safeUnlink(entrada, salida)
             return resolve(lastBuffer)
           }
-          // Sigue intentando con menor calidad/resolución
         } catch (e) {
           lastError = e
         }
@@ -761,7 +761,6 @@ function crearSticker(buffer, isAnimated = false) {
 
       safeUnlink(entrada, salida)
 
-      // Si ninguna pasada quedó bajo el límite, devolver el más pequeño que se generó
       if (lastBuffer && lastBuffer.length >= 80) {
         console.warn(
           `[sticker] No se pudo bajar de ${MAX_STICKER_BYTES} bytes ` +
@@ -1520,17 +1519,16 @@ _Solo el dueño_
 
 *CONTROL*
 /cooldown 1|2|3|4
-/cdsticker <seg>  /cdmsg <seg>
-/botoff  /boton  /grupos
+/cbsticker <seg>  /cdmsj <seg>
+/bot on  ·  /bot off  ·  /grupos
 /privado on|off
 /name-bot <nombre>
 /setphone <número>
 
 *STICKERS*
-/duracion  /cmb-dur <s>
+/duracion  ·  /s-duracion <s>
 /limite on|off
-/setpack Nombre | Autor
-/stname <pack> <author>
+/stname Nombre | Autor
 /setaviso <jid>
 
 *MOD*
@@ -1828,7 +1826,7 @@ async function startBot() {
       console.log(colorText('  ==> Conectado a WhatsApp', 'green'))
       console.log(colorText('========================================', 'green'))
       console.log(colorText(`  Nombre visible: ${config.botDisplayName}`, 'cyan'))
-      console.log(colorText(`  Versión: 3.2.1`, 'cyan'))
+      console.log(colorText(`  Versión: 3.3.1`, 'cyan'))
       console.log(colorText('  Estado: listo · procesos en segundo plano recomendados', 'cyan'))
       console.log('')
       if (config.ANNOUNCE_ONLINE && config.ANNOUNCE_JID) {
@@ -1894,7 +1892,7 @@ async function startBot() {
       if (await handleModerationCommands(cmd, msg, sock, jid, args)) return
 
       // Cooldown comandos normales (no afecta owner en admin tools)
-      const isStickerCmd = ['/s', '/sticker', '/vrit', '/s-a'].includes(cmd)
+      const isStickerCmd = ['/s', '/sticker', '/stk', '/st', '/vrit', '/s-a', '/sa', '/s-audio', '/stickeraudio', '/steal', '/robar'].includes(cmd)
       if (cmd.startsWith('/') && !ownerHere) {
         const cd = checkCooldown(user, isStickerCmd ? 'sticker' : 'msg')
         if (!cd.ok) {
@@ -1974,32 +1972,27 @@ async function startBot() {
 
       if (cmd === '/creador') {
         await sock.sendMessage(jid, {
-          text: `👑 *Creador del bot*\nPack: ${config.packName}\nAutor pack: ${config.packAuthor || '—'}\n\n*${config.botDisplayName}* · v3.2.1`
+          text: `👑 *Creador del bot*\nPack: ${config.packName}\nAutor pack: ${config.packAuthor || '—'}\n\n*${config.botDisplayName}* · v3.3.1`
         }, { quoted: msg })
         return
       }
 
       if (cmd === '/version' || cmd === '/ver' || cmd === '/changelog') {
         await sock.sendMessage(jid, {
-          text: `📦 *${config.botDisplayName} · v3.2.1*
+          text: `📦 *${config.botDisplayName} · v3.3.1*
 
-🔔 *v3.2.1* — 9/12/2026
-• \`/s-a\` corregido: responde a video (incl. documento/view-once) y termina el sticker con audio
-• Barra de progreso de \`/s-a\` llega al 100 % (ya no se queda en 90 %)
-• Resolución de media citado más robusta (chat "Tú", stanzaId, último video)
-• Terminal: estado "Conectado a WhatsApp" estable; wake-lock / batería en segundo plano
-• Arranque y actualización con salida más ordenada
-• Menús y \`/version\` muestran 3.2.1 y estas novedades
+🔔 *v3.3.1* — 10/12/2026
+• \`/s\` y \`/s-a\` ya no se quedan en 90 %: menos pasadas ffmpeg, progreso real y tiempos ajustados
+• \`/stmp4\` reparado (video normal y sin audio) + aliases
+• \`/steal\` también roba stickers *con audio*
+• Eliminados comandos repetidos: /toimg, /tovideo, /setpack, /pin y aliases extra de setphone
+• Renombres: /cdmsj · /cbsticker · /bot on|off · /s-duracion
+• Cooldown 3–4: mensajes y stickers al mismo ritmo de respuesta
+• Menús rediseñados, ordenados y con descripciones
+• Muchas abreviaciones nuevas de comandos
 
-*v3.1.2*
-• Reorganización interna (src/commands, src/utils)
-• Corrección de bugs al actualizar / iniciar / desconectar
-
-*v3.1.0*
-• Persistencia de settings · sync/update seguros
-
-*v2.7.6*
-• \`/s\` stanzaId profundo · \`/cut\` conserva audio
+*v3.2.1*
+• \`/s-a\` con audio y barra al 100 %
 
 Usa \`/menu\` o \`/menuglobal\` para la lista completa.`
         }, { quoted: msg })
@@ -2060,7 +2053,7 @@ Usa \`/menu\` o \`/menuglobal\` para la lista completa.`
         if (![1, 2, 3, 4].includes(n)) {
           const cd = config.getCooldownConfig()
           await sock.sendMessage(jid, {
-            text: `*Cooldown actual:* ${cd.label}\n\nNiveles:\n1 · Rápido (casi sin espera)\n2 · Normal\n3 · Estricto (1 en 1)\n4 · Máximo (tiempos altos, configurables)\n\nUso: /cooldown 1|2|3|4\nEn modo 4: /cdsticker 25  /cdmsg 7`
+            text: `*Cooldown actual:* ${cd.label}\n\nNiveles:\n1 · Rápido (casi sin espera)\n2 · Normal\n3 · Estricto (1 en 1)\n4 · Máximo (tiempos altos, configurables)\n\nUso: /cooldown 1|2|3|4\nEn modo 4: /cbsticker 25  /cdmsj 7`
           }, { quoted: msg })
           return
         }
@@ -2071,11 +2064,11 @@ Usa \`/menu\` o \`/menuglobal\` para la lista completa.`
         return
       }
 
-      if (cmd === '/cdsticker') {
+      if (cmd === '/cbsticker' || cmd === '/cdsticker' || cmd === '/cdstickers') {
         if (!ownerHere) return
         const s = parseInt(args[1], 10)
         if (!s || s < 5 || s > 120) {
-          await sock.sendMessage(jid, { text: `Actual: ${config.CD_STICKER_SEC}s\nUso: /cdsticker <5-120>` }, { quoted: msg })
+          await sock.sendMessage(jid, { text: `Actual: ${config.CD_STICKER_SEC}s\nUso: /cbsticker <5-120>` }, { quoted: msg })
           return
         }
         config.CD_STICKER_SEC = s
@@ -2085,11 +2078,11 @@ Usa \`/menu\` o \`/menuglobal\` para la lista completa.`
         return
       }
 
-      if (cmd === '/cdmsg') {
+      if (cmd === '/cdmsj' || cmd === '/cdmsg') {
         if (!ownerHere) return
         const s = parseInt(args[1], 10)
         if (!s || s < 2 || s > 60) {
-          await sock.sendMessage(jid, { text: `Actual: ${config.CD_MSG_SEC}s\nUso: /cdmsg <2-60>` }, { quoted: msg })
+          await sock.sendMessage(jid, { text: `Actual: ${config.CD_MSG_SEC}s\nUso: /cdmsj <2-60>` }, { quoted: msg })
           return
         }
         config.CD_MSG_SEC = s
@@ -2099,8 +2092,8 @@ Usa \`/menu\` o \`/menuglobal\` para la lista completa.`
         return
       }
 
-      // ---- /steal — robar sticker y cambiar nombre del pack ----
-      if (cmd === '/steal') {
+      // ---- /steal — robar sticker (incluye audio) y cambiar nombre del pack ----
+      if (cmd === '/steal' || cmd === '/robar') {
         await react(sock, msg, '⏳')
         try {
           const { target, quotedInner } = resolveQuotedMedia(msg, jid)
@@ -2112,7 +2105,7 @@ Usa \`/menu\` o \`/menuglobal\` para la lista completa.`
             return
           }
 
-          const rawName = texto.replace(/^\/steal\s*/i, '').trim()
+          const rawName = texto.replace(/^\/(steal|robar)\s*/i, '').trim()
           if (!rawName) {
             await react(sock, msg, '❌')
             await sock.sendMessage(jid, {
@@ -2136,11 +2129,38 @@ Usa \`/menu\` o \`/menuglobal\` para la lista completa.`
           const img = await getWebpmuxImage(limpiarEncabezadoWebp(buffer))
           const isAnim = Boolean(quotedInner.stickerMessage.isAnimated || img.anim)
 
+          // Recuperar audio si es sticker con sonido
+          let audioBuffer = null
+          let audioSeconds = 1
+          const msgId = target.key?.id
+          if (msgId && soundStickerAudios.has(msgId)) {
+            const cached = soundStickerAudios.get(msgId)
+            audioBuffer = cached.buffer
+            audioSeconds = cached.seconds || 1
+          }
+          if (!audioBuffer && msgId) {
+            const remembered = findSoundStickerAudio(msgId)
+            if (remembered?.mediaKey) {
+              try {
+                const stream = await downloadContentFromMessage(remembered, 'audio')
+                const chunks = []
+                for await (const chunk of stream) chunks.push(chunk)
+                const recovered = Buffer.concat(chunks)
+                if (recovered.length > 50) {
+                  audioBuffer = recovered
+                  audioSeconds = remembered.seconds || 1
+                }
+              } catch (err) {
+                console.warn('[steal] No se pudo recuperar audio:', err.message || err)
+              }
+            }
+          }
+
           const json = Buffer.from(JSON.stringify({
             'sticker-pack-id': 'Tavik-steal-' + Date.now().toString(36),
             'sticker-pack-name': packName,
             'sticker-pack-publisher': packAuthor,
-            emojis: isAnim ? ['🎞️'] : ['🎭']
+            emojis: audioBuffer ? ['🔊'] : (isAnim ? ['🎞️'] : ['🎭'])
           }), 'utf8')
 
           const exif = Buffer.concat([EXIF_HEADER, json])
@@ -2148,7 +2168,27 @@ Usa \`/menu\` o \`/menuglobal\` para la lista completa.`
           img.exif = exif
 
           const stolenSticker = await img.save(null)
-          await sock.sendMessage(jid, { sticker: stolenSticker }, { quoted: msg })
+
+          if (audioBuffer) {
+            try {
+              await sendSoundSticker(sock, jid, {
+                sticker: stolenSticker,
+                audio: audioBuffer,
+                seconds: audioSeconds
+              }, { quoted: msg })
+            } catch (sendErr) {
+              console.error('[steal] sound falló, fallback:', sendErr?.message || sendErr)
+              await sock.sendMessage(jid, { sticker: stolenSticker }, { quoted: msg })
+              await sock.sendMessage(jid, {
+                audio: audioBuffer,
+                mimetype: 'audio/ogg; codecs=opus',
+                ptt: true,
+                seconds: Math.max(1, Math.round(audioSeconds))
+              }, { quoted: msg })
+            }
+          } else {
+            await sock.sendMessage(jid, { sticker: stolenSticker }, { quoted: msg })
+          }
           markCooldown(user, 'sticker')
           await react(sock, msg, '✅')
         } catch (e) {
@@ -2161,33 +2201,34 @@ Usa \`/menu\` o \`/menuglobal\` para la lista completa.`
       }
 
 
-      if (cmd === '/botoff') {
+      // /bot on | /bot off  (también acepta /boton y /botoff por compatibilidad)
+      if (cmd === '/bot' || cmd === '/boton' || cmd === '/botoff') {
         if (!ownerHere) {
           await sock.sendMessage(jid, { text: 'Solo el dueño.' }, { quoted: msg })
           return
         }
         if (!jid.endsWith('@g.us')) {
-          await sock.sendMessage(jid, { text: 'Usa este comando *dentro del grupo* a desactivar.' }, { quoted: msg })
+          await sock.sendMessage(jid, { text: 'Usa este comando *dentro del grupo*.' }, { quoted: msg })
           return
         }
-        config.enabledGroups.delete(jid)
-        config.saveSettings()
-        await sock.sendMessage(jid, { text: '🔴 Bot *desactivado* en este grupo.\n(/boton para reactivar)' }, { quoted: msg })
-        return
-      }
-
-      if (cmd === '/boton') {
-        if (!ownerHere) {
-          await sock.sendMessage(jid, { text: 'Solo el dueño.' }, { quoted: msg })
+        const sub = (cmd === '/botoff') ? 'off'
+          : (cmd === '/boton') ? 'on'
+          : String(args[1] || '').toLowerCase()
+        if (sub === 'off' || sub === 'apagado' || sub === '0') {
+          config.enabledGroups.delete(jid)
+          config.saveSettings()
+          await sock.sendMessage(jid, { text: '🔴 Bot *desactivado* en este grupo.\n(`/bot on` para reactivar)' }, { quoted: msg })
           return
         }
-        if (!jid.endsWith('@g.us')) {
-          await sock.sendMessage(jid, { text: 'Usa /boton dentro del grupo.' }, { quoted: msg })
+        if (sub === 'on' || sub === 'activado' || sub === '1') {
+          config.enabledGroups.add(jid)
+          config.saveSettings()
+          await sock.sendMessage(jid, { text: '🟢 Bot *activado* en este grupo.\n_En grupos nuevos el bot viene apagado por defecto._' }, { quoted: msg })
           return
         }
-        config.enabledGroups.add(jid)
-        config.saveSettings()
-        await sock.sendMessage(jid, { text: '🟢 Bot *activado* en este grupo.\n_En grupos nuevos el bot viene apagado por defecto._' }, { quoted: msg })
+        await sock.sendMessage(jid, {
+          text: 'Uso:\n• `/bot on` — activar en este grupo\n• `/bot off` — desactivar en este grupo'
+        }, { quoted: msg })
         return
       }
 
@@ -2199,7 +2240,7 @@ Usa \`/menu\` o \`/menuglobal\` para la lista completa.`
         const list = [...config.enabledGroups]
         if (!list.length) {
           await sock.sendMessage(jid, {
-            text: '📭 No hay grupos *activados*.\nEl bot está apagado en todos por defecto.\nEntra a un grupo y usa */boton*.'
+            text: '📭 No hay grupos *activados*.\nEl bot está apagado en todos por defecto.\nEntra a un grupo y usa */bot on*.'
           }, { quoted: msg })
           return
         }
@@ -2249,19 +2290,17 @@ Usa \`/menu\` o \`/menuglobal\` para la lista completa.`
       if (await handleGames(cmd, msg, sock, jid, args, texto)) return
 
       // ---- Admin ----
-      if (cmd === '/setpack' || cmd === '/stname') {
+      if (cmd === '/stname') {
         if (!isOwner(msg, config.isOwnerNumber)) {
           await sock.sendMessage(jid, { text: config.t('vip_only') }, { quoted: msg })
           return
         }
-        // /setpack Nombre | Autor   ó   /stname <pack> <author>
-        let resto = ''
-        if (cmd === '/setpack') resto = texto.slice(8).trim()
-        else resto = texto.replace(/^\/stname\s*/i, '').trim()
+        // /stname Nombre | Autor
+        let resto = texto.replace(/^\/stname\s*/i, '').trim()
 
         if (!resto) {
           await sock.sendMessage(jid, {
-            text: `Pack: *${config.packName}*\nAutor: *${config.packAuthor}*\n\nUso:\n• /setpack Nombre | Autor\n• /stname <pack> <author>`
+            text: `Pack: *${config.packName}*\nAutor: *${config.packAuthor}*\n\nUso: /stname Nombre | Autor`
           }, { quoted: msg })
           return
         }
@@ -2311,12 +2350,12 @@ Usa \`/menu\` o \`/menuglobal\` para la lista completa.`
       }
 
       // Cambiar número del bot (solo dueño; requiere re-vincular sesión después)
-      if (cmd === '/setphone' || cmd === '/setnumero' || cmd === '/cambianumero') {
+      if (cmd === '/setphone') {
         if (!isOwner(msg, config.isOwnerNumber)) {
           await sock.sendMessage(jid, { text: config.t('vip_only') }, { quoted: msg })
           return
         }
-        const num = texto.replace(/^\/(setphone|setnumero|cambianumero)\s*/i, '').replace(/\D/g, '')
+        const num = texto.replace(/^\/setphone\s*/i, '').replace(/\D/g, '')
         if (!num || num.length < 8) {
           await sock.sendMessage(jid, {
             text: 'Uso: /setphone <código+número>\nEjemplo ficticio: /setphone 19995550123\n\n⚠️ Tras cambiar el número debes borrar auth_info y volver a vincular.'
@@ -2331,14 +2370,13 @@ Usa \`/menu\` o \`/menuglobal\` para la lista completa.`
         return
       }
 
-      if (cmd === '/duracion') {
-        await sock.sendMessage(jid, {
-          text: `Duración actual: *${config.STICKER_DURATION}s* (máx ${config.STICKER_DURATION_MAX})`
-        }, { quoted: msg })
-        return
-      }
-
-      if (cmd === '/cmb-dur') {
+      if (cmd === '/duracion' || cmd === '/s-duracion' || cmd === '/cmb-dur') {
+        if (cmd === '/duracion' && !args[1]) {
+          await sock.sendMessage(jid, {
+            text: `Duración actual: *${config.STICKER_DURATION}s* (máx ${config.STICKER_DURATION_MAX})\n\nPara cambiar: /s-duracion <segundos>`
+          }, { quoted: msg })
+          return
+        }
         if (!isOwner(msg, config.isOwnerNumber)) {
           await sock.sendMessage(jid, { text: 'Solo admin.' }, { quoted: msg })
           return
@@ -2346,13 +2384,13 @@ Usa \`/menu\` o \`/menuglobal\` para la lista completa.`
         const seg = parseFloat(args[1])
         if (isNaN(seg) || seg < 1 || seg > config.STICKER_DURATION_MAX) {
           await sock.sendMessage(jid, {
-            text: `Uso: /cmb-dur <segundos>\nRango: 1–${config.STICKER_DURATION_MAX}`
+            text: `Uso: /s-duracion <segundos>\nRango: 1–${config.STICKER_DURATION_MAX}\nActual: *${config.STICKER_DURATION}s*`
           }, { quoted: msg })
           return
         }
         config.STICKER_DURATION = Math.min(config.STICKER_DURATION_MAX, Math.max(1, seg))
         config.saveSettings()
-        await sock.sendMessage(jid, { text: `Duración: *${config.STICKER_DURATION}s*` }, { quoted: msg })
+        await sock.sendMessage(jid, { text: `Duración de stickers: *${config.STICKER_DURATION}s*` }, { quoted: msg })
         return
       }
 
@@ -2687,29 +2725,37 @@ Usa \`/menu\` o \`/menuglobal\` para la lista completa.`
       }
 
       // ---- /stmp4 ----
-      if (cmd === '/stmp4') {
+      if (cmd === '/stmp4' || cmd === '/st2mp4' || cmd === '/stickervideo') {
         try {
           let { target, quotedInner } = resolveQuotedMedia(msg, jid)
           if (!target || !quotedInner?.stickerMessage) {
+            // Intentar último medio si es sticker
+            const last = getLastMedia(jid)
+            if (last) {
+              const li = unwrapMessage(last.message) || last.message
+              if (li?.stickerMessage) {
+                target = last
+                quotedInner = li
+              }
+            }
+          }
+          if (!target || !quotedInner?.stickerMessage) {
             await sock.sendMessage(jid, {
-              text: 'Responde a un *sticker* con /stmp4 _(beta)_\n' +
-                    '(No convierte la última imagen del chat si no respondes a un sticker.)'
+              text: 'Responde a un *sticker* con /stmp4\n' +
+                    '(También: /st2mp4 · /stickervideo)'
             }, { quoted: msg })
             return
           }
-          await withProgress(sock, jid, msg, 'Convirtiendo sticker → MP4… (beta)', async (setProgress) => {
+          await withProgress(sock, jid, msg, 'Convirtiendo sticker → MP4…', async (setProgress) => {
             setProgress(12)
             const buffer = await downloadMediaSafe(sock, target, quotedInner)
             if (!buffer || buffer.length < 50) throw new Error('No se pudo descargar el sticker.')
             setProgress(30)
             let audioBuffer = null
             const msgId = target.key?.id
-            // Primero usar el buffer en memoria (stickers creados por esta instancia).
             if (msgId && soundStickerAudios.has(msgId)) {
               audioBuffer = soundStickerAudios.get(msgId).buffer
             }
-            // Si no está en memoria, recuperar los metadatos persistidos del sticker citado.
-            // Esto cubre stickers recibidos y stickers enviados antes de reiniciar TAVIK.
             if (!audioBuffer && msgId) {
               const rememberedAudio = findSoundStickerAudio(msgId)
               if (rememberedAudio?.mediaKey) {
@@ -2730,7 +2776,6 @@ Usa \`/menu\` o \`/menuglobal\` para la lista completa.`
             try {
               mp4 = await stickerToMp4(buffer, audioBuffer)
             } catch (e1) {
-              // Fallback: PNG estático → video corto
               usedFallback = true
               setProgress(55)
               const png = await stickerToImage(buffer)
@@ -2739,12 +2784,26 @@ Usa \`/menu\` o \`/menuglobal\` para la lista completa.`
               fs.writeFileSync(entrada, png)
               try {
                 const args = [
-                  '-y', '-loop', '1', '-i', entrada, '-t', '2',
+                  '-y', '-hide_banner', '-loglevel', 'error',
+                  '-loop', '1', '-i', entrada, '-t', audioBuffer ? '4' : '2'
+                ]
+                if (audioBuffer) {
+                  const audioPath = tempPath('stfa', '.ogg')
+                  fs.writeFileSync(audioPath, audioBuffer)
+                  args.push('-i', audioPath)
+                }
+                args.push(
                   '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p',
                   '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p',
-                  '-r', '8', '-an', '-movflags', '+faststart', salida
-                ]
-                await runFfmpeg(args, 30000)
+                  '-r', '10'
+                )
+                if (audioBuffer) {
+                  args.push('-c:a', 'aac', '-b:a', '96k', '-shortest')
+                } else {
+                  args.push('-an')
+                }
+                args.push('-movflags', '+faststart', salida)
+                await runFfmpeg(args, 45000)
                 if (!fs.existsSync(salida) || fs.statSync(salida).size < 500) {
                   throw e1
                 }
@@ -2758,10 +2817,11 @@ Usa \`/menu\` o \`/menuglobal\` para la lista completa.`
               video: mp4,
               caption: audioBuffer
                 ? 'Sticker → MP4 (con audio)'
-                : (usedFallback ? 'Sticker → MP4 (frame estático)' : 'Sticker → MP4')
+                : (usedFallback ? 'Sticker → MP4 (frame estático)' : 'Sticker → MP4'),
+              mimetype: 'video/mp4'
             }, { quoted: msg })
-            setProgress(100)
-          }, 15000)
+            setProgress(99)
+          }, 20000)
         } catch (e) {
           await sock.sendMessage(jid, { text: '❌ Error /stmp4: ' + (e.message || 'No se pudo convertir el sticker.') + '\n\nComprueba en Termux: ffmpeg -version' }, { quoted: msg })
         }
@@ -2799,7 +2859,7 @@ Usa \`/menu\` o \`/menuglobal\` para la lista completa.`
       }
 
       // ---- /s ----
-      if (cmd === '/s' || cmd === '/sticker') {
+      if (cmd === '/s' || cmd === '/sticker' || cmd === '/stk' || cmd === '/st') {
         const urlMatch = texto.match(/https?:\/\/[^\s]+/i)
         const limit = checkLimit(jid)
         if (!limit.ok) {
@@ -2807,13 +2867,15 @@ Usa \`/menu\` o \`/menuglobal\` para la lista completa.`
           return
         }
         try {
-          let estimatedMs = 4500
+          let estimatedMs = 6000
+          let preAnimated = false
           if (urlMatch) {
-            estimatedMs = 14000
+            estimatedMs = 18000
           } else {
             const { target, quotedInner } = extractMediaTarget(msg)
             if (target && quotedInner) {
-              estimatedMs = quotedInner.videoMessage ? 11000 : 3000
+              preAnimated = Boolean(quotedInner.videoMessage || quotedInner.gifPlayback || isDocVideo(quotedInner.documentMessage))
+              estimatedMs = preAnimated ? 22000 : 5000
             }
           }
 
@@ -2875,14 +2937,15 @@ Usa \`/menu\` o \`/menuglobal\` para la lista completa.`
               throw new Error('Archivo vacío o no se pudo descargar el medio.')
             }
             setProgress(55)
-            const stickerBuffer = await crearSticker(buffer, isAnimated)
+            const stickerBuffer = await crearSticker(buffer, isAnimated, setProgress)
             if (isCancelled()) throw new CancelError()
-            setProgress(82)
+            setProgress(85)
             const finalSticker = await agregarExif(stickerBuffer, false)
             if (isCancelled()) throw new CancelError()
-            setProgress(92)
+            setProgress(93)
             await sock.sendMessage(jid, { sticker: finalSticker }, { quoted: msg })
             markCooldown(user, 'sticker')
+            setProgress(99)
           }, estimatedMs)
           await react(sock, msg, '✅')
         } catch (e) {
@@ -2899,146 +2962,14 @@ Usa \`/menu\` o \`/menuglobal\` para la lista completa.`
         return
       }
 
-      // ---- /toimg ----
-      if (cmd === '/toimg') {
-        await react(sock, msg, '⏳')
-        try {
-          const { target, quotedInner } = extractMediaTarget(msg)
-          if (!target || !quotedInner) {
-            await react(sock, msg, '❌')
-            await sock.sendMessage(jid, { text: 'Responde a un sticker o imagen con /toimg' }, { quoted: msg })
-            return
-          }
-          const buffer = await downloadMediaSafe(sock, target, quotedInner)
-          let out = buffer
-          if (quotedInner.stickerMessage) out = await stickerToImage(buffer)
-          await sock.sendMessage(jid, { image: out, caption: '→ imagen' }, { quoted: msg })
-          markCooldown(user, 'msg')
-          await react(sock, msg, '✅')
-        } catch (e) {
-          await react(sock, msg, '❌')
-          await sock.sendMessage(jid, { text: 'Error /toimg: ' + (e.message || '') }, { quoted: msg })
-        }
-        return
-      }
-
-      // ---- /tovideo ----
-      if (cmd === '/tovideo') {
-        await react(sock, msg, '⏳')
-        try {
-          let { target, quotedInner } = resolveQuotedMedia(msg, jid)
-          if (!target || !quotedInner?.stickerMessage) {
-            await react(sock, msg, '❌')
-            await sock.sendMessage(jid, { text: 'Responde a un *sticker animado* con /tovideo' }, { quoted: msg })
-            return
-          }
-          const buffer = await downloadMediaSafe(sock, target, quotedInner)
-          const mp4 = await stickerToMp4(buffer, null)
-          await sock.sendMessage(jid, { video: mp4, caption: 'Sticker → video' }, { quoted: msg })
-          markCooldown(user, 'msg')
-          await react(sock, msg, '✅')
-        } catch (e) {
-          await react(sock, msg, '❌')
-          await sock.sendMessage(jid, { text: 'Error /tovideo: ' + (e.message || '') }, { quoted: msg })
-        }
-        return
-      }
+      
 
 
 
-      // ---- /pin  búsqueda de imágenes ----
-      if (cmd === '/pin') {
-        const lim = imgLimitsFor(ownerHere)
-        const qParts = args.slice(1)
-        let num = Math.min(3, lim.perMsg)
-        if (qParts.length && /^\d+$/.test(qParts[qParts.length - 1])) {
-          num = Math.max(1, Math.min(lim.perMsg, parseInt(qParts.pop(), 10)))
-        }
-        const rawQuery = qParts.join(' ').trim()
-        if (!rawQuery) {
-          await sock.sendMessage(jid, {
-            text: 'Uso: /pin <texto> [cantidad] _(beta)_\nEj: /pin gatos 3\nMáx ' + lim.perMsg + ' por mensaje.\nLímite diario: ' + lim.daily 
-          }, { quoted: msg })
-          return
-        }
-        // /pin público: siempre modo seguro 
-        const query = (rawQuery).trim().slice(0, 180)
-        const ukey = imgUsageKey(msg, jid)
-        const quota = reserveImgQuota(ukey, num, ownerHere)
-        if (!quota.ok) {
-          await sock.sendMessage(jid, {
-            text: '⛔ Se ha alcanzado el límite, inténtalo después de: *' + quota.hours + ' hora(s)*.\nLímite diario: ' + quota.daily
-          }, { quoted: msg })
-          return
-        }
-        if (quota.allowed < num) {
-          num = quota.allowed
-          await sock.sendMessage(jid, {
-            text: '⚠️ Cupo diario restante: *' + quota.left + '*. Enviaré ' + num + ' imagen(es).'
-          }, { quoted: msg })
-        }
-        let sent = 0
-        try {
-          await withProgress(sock, jid, msg, `Buscando "${query}"… (beta)`, async (setProgress) => {
-            setProgress(10)
-            const urls = await searchPinImages(query, num)
-            setProgress(35)
-            if (!urls.length) {
-              throw new Error(`No encontré imágenes para *${query}*.\nPrueba otra palabra o más general.`)
-            }
-            let i = 0
-            const maxTry = Math.min(num, urls.length)
-            for (const u of urls.slice(0, maxTry + 4)) {
-              if (sent >= num) break
-              i++
-              try {
-                const res = await fetch(u, {
-                  headers: {
-                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-                    Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
-                    Referer: 'https://commons.wikimedia.org/'
-                  },
-                  signal: AbortSignal.timeout(18000),
-                  redirect: 'follow'
-                })
-                if (!res.ok) continue
-                const ct = (res.headers.get('content-type') || '').toLowerCase()
-                if (ct && !ct.startsWith('image/') && !ct.includes('octet-stream')) continue
-                const ab = await res.arrayBuffer()
-                const buf = Buffer.from(ab)
-                if (buf.length < 800) continue
-                // Evitar HTML de error disfrazado de imagen
-                const head = buf.slice(0, 20).toString('utf8')
-                if (/<!DOCTYPE|<html/i.test(head)) continue
-                sent++
-                markImageUrlSent(u)
-                await sock.sendMessage(jid, {
-                  image: buf,
-                  caption: `📌 ${query} (${sent}/${num})`
-                }, { quoted: msg })
-              } catch (_) {}
-              setProgress(35 + Math.round(60 * Math.min(sent, num) / num))
-            }
-            setProgress(100)
-            if (sent === 0) {
-              throw new Error(
-                `Encontré enlaces pero no pude descargar ninguna imagen para *${query}*.\n` +
-                'Prueba otra palabra o más genérica (ej: gato, paisaje, anime).'
-              )
-            }
-          }, 35000)
-          if (sent > 0) commitImgQuota(ukey, sent)
-        } catch (e) {
-          if (sent > 0) commitImgQuota(ukey, sent)
-          await sock.sendMessage(jid, {
-            text: e.message || `No encontré resultados para *${query}*.`
-          }, { quoted: msg })
-        }
-        return
-      }
+      
 
       // ---- /s-a  sticker animado CON audio (video o link) ----
-      if (cmd === '/s-a') {
+      if (cmd === '/s-a' || cmd === '/sa' || cmd === '/s-audio' || cmd === '/stickeraudio') {
         const limit = checkLimit(jid)
         if (!limit.ok) {
           await sock.sendMessage(jid, { text: config.t('limit_reached', { left: limit.left }) }, { quoted: msg })
@@ -3066,7 +2997,7 @@ Usa \`/menu\` o \`/menuglobal\` para la lista completa.`
               const dl = await downloadFromUrl(urlMatch[0])
               if (isCancelled()) throw new CancelError()
               if (!dl.isVideo) {
-                throw new Error('El enlace no devolvió un video. Prueba TikTok, Facebook o un pin de video.')
+                throw new Error('El enlace no devolvió un video. Prueba TikTok, Facebook o un video directo.')
               }
               buffer = dl.buffer
               setProgress(40)
@@ -3102,7 +3033,7 @@ Usa \`/menu\` o \`/menuglobal\` para la lista completa.`
                 throw new Error(
                   '*/s-a* necesita un *video* con audio.\n' +
                   '• *Mantén presionado* el video → *Responder* → `/s-a`\n' +
-                  '• `/s-a <link>` (TikTok, Facebook, Pinterest…)\n' +
+                  '• `/s-a <link>` (TikTok, Facebook…)\n' +
                   '• O envía el video con `/s-a` en el caption\n' +
                   '_Escribir solo /s-a (sin responder) no usa el último video._'
                 )
@@ -3116,20 +3047,22 @@ Usa \`/menu\` o \`/menuglobal\` para la lista completa.`
             if (!buffer || buffer.length < 100) throw new Error('No pude obtener el video.')
 
             const maxSec = config.STICKER_DURATION
-            setProgress(50)
-            const [sound, webpRaw] = await Promise.all([
-              extractAudioFromVideo(buffer, maxSec),
-              crearSticker(buffer, true)
-            ])
+            setProgress(48)
+            // Audio y sticker en paralelo; progreso intermedio vía crearSticker
+            const soundPromise = extractAudioFromVideo(buffer, maxSec)
+            const webpRaw = await crearSticker(buffer, true, setProgress)
             if (isCancelled()) throw new CancelError()
             setProgress(78)
+            const sound = await soundPromise
+            if (isCancelled()) throw new CancelError()
+            setProgress(82)
             const sticker = await agregarExif(webpRaw, true)
             if (isCancelled()) throw new CancelError()
-            setProgress(85)
+            setProgress(88)
 
             if (sound && sound.audio) {
               // Tiempo límite para la subida nativa; si cuelga en Termux, cae al fallback
-              const SEND_TIMEOUT_MS = 32000
+              const SEND_TIMEOUT_MS = 28000
               let sent = false
               try {
                 setProgress(90)
@@ -3147,7 +3080,7 @@ Usa \`/menu\` o \`/menuglobal\` para la lista completa.`
                     t.unref?.()
                   })
                 ])
-                setProgress(96)
+                setProgress(97)
               } catch (sendErr) {
                 if (sendErr && sendErr.message === 'TIMEOUT_SOUND_STICKER') {
                   console.error('[ /s-a ] Timeout al enviar sticker con audio; usando fallback')
@@ -3165,7 +3098,7 @@ Usa \`/menu\` o \`/menuglobal\` para la lista completa.`
                     seconds: Math.max(1, Math.round(sound.seconds || 1))
                   }, { quoted: msg })
                   sent = true
-                  setProgress(96)
+                  setProgress(97)
                 } catch (fbErr) {
                   console.error('[ /s-a ] Fallback falló:', fbErr?.message || fbErr)
                   await sock.sendMessage(jid, { sticker }, { quoted: msg })
@@ -3183,8 +3116,9 @@ Usa \`/menu\` o \`/menuglobal\` para la lista completa.`
                 text: 'ⓘ Sin pista de audio usable. Sticker animado normal.'
               }, { quoted: msg })
             }
+            markCooldown(user, 'sticker')
             setProgress(99)
-          }, urlMatch ? 28000 : 24000)
+          }, urlMatch ? 32000 : 28000)
         } catch (e) {
           if (e?.cancelled || e?.name === 'CancelError') return
           await sock.sendMessage(jid, { text: 'Error /s-a: ' + (e.message || '') }, { quoted: msg })
@@ -3385,7 +3319,7 @@ Usa \`/menu\` o \`/menuglobal\` para la lista completa.`
       if (rawCmd.startsWith('/') && cmd.length > 2) {
         const catalog = [
           'menu', 'menuglobal', 'menuadmin', 'estado', 'm-stickers', 'm-utilidad', 'm-relaciones', 'm-juegos', 'm-grupos', 'm-mod',
-          's', 'sticker', 'vrit', 'texto', 'pin', 'qr', 'revelar', 'reveal', 'ver', 'cut', 'stimg', 'stmp4', 'vd', 'vdmp3', 'tomp3', 'mp3', 'toimg', 'tovideo', 's-a', 'tts',
+          's', 'sticker', 'stk', 'st', 'vrit', 'texto', 'qr', 'revelar', 'reveal', 'ver', 'cut', 'stimg', 'stmp4', 'st2mp4', 'stickervideo', 'vd', 'vdmp3', 'tomp3', 'mp3', 's-a', 'sa', 's-audio', 'stickeraudio', 'tts', 'steal', 'robar',
           'novios', 'casarse', 'aceptar', 'rechazar', 'romper', 'pareja',
           '8ball', 'suerte', 'beso', 'golpe', 'abrazo', 'matar', 'bailar', 'patada',
           'cachetada', 'nalgada', 'acariciar', 'mordida', 'mirada', 'grito',
@@ -3393,9 +3327,9 @@ Usa \`/menu\` o \`/menuglobal\` para la lista completa.`
           'dado', 'moneda', 'elegir', 'insultar', 'piropear', 'verdad', 'reto',
           'link', 'admins', 'todos', 'abrir', 'cerrar', 'kick', 'grupo',
           'filtro', 'spam', 'banear', 'mod',
-          'traducir', 'tr', 'clima', 'weather', 'cancel', 'cancelar', 'ayuda', 'creador', 'cooldown', 'cdsticker', 'cdmsg',
-          'botoff', 'boton', 'grupos', 'privado', 'duracion', 'cmb-dur', 'limite', 'setpack', 'setaviso',
-          'stname', 'name-bot', 'namebot', 'botname', 'setphone', 'setnumero', 'cambianumero',
+          'traducir', 'tr', 'clima', 'weather', 'cancel', 'cancelar', 'ayuda', 'creador', 'cooldown', 'cbsticker', 'cdsticker', 'cdmsj', 'cdmsg',
+          'bot', 'botoff', 'boton', 'grupos', 'privado', 'duracion', 's-duracion', 'cmb-dur', 'limite', 'setaviso',
+          'stname', 'name-bot', 'namebot', 'botname', 'setphone',
           'ping', 'uptime', 'botinfo', 'vip', 'say', 'hidetag', 'calc', 'owner', 'grok'
         ]
         const hits = fuzzyCommands(cmd, catalog)
