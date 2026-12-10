@@ -10,9 +10,8 @@ TAVIK es un bot de WhatsApp con comandos para grupos, juegos, stickers, herramie
 |---|---|
 | `/s` | Convierte una imagen/video a sticker |
 | `/s <link>` | Convierte una imagen de link a sticker |
-| `/s-a` | Convierte un video con audio a sticker con
-audio. |
-| `s-a <link>` | Convieete un video de link a sticker con audio
+| `/s-a` | Convierte un video con audio a sticker con audio. |
+| `s-a <link>` | Convierte un video de link a sticker con audio
 | `/cut` | Recorta un video/imagen a 1:1 |
 | `/vdmp3` | Convierte un video a audio |
 | `/tts <texto>` | Convierte texto a audio |
