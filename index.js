@@ -3,7 +3,8 @@
 /**
  * TAVIK Bot — v3.3.1
  * Modular: stickers, juegos, relaciones, grupos, moderación, cooldown, ayuda, VIP, developer
- * Menú reestructurado: /menu (categorías) + /menuglobal
+ * Menú reestructurado: /menu (categorías) + /menu-global · /menuglobal
+ * Categorías: /creacion · /herramientas · /vinculos · /diversion · /comunidad · /seguridad
  */
 
 const http = require('http')
@@ -2198,29 +2199,29 @@ async function startBot() {
         return
       }
 
-      // Categorías (nombres legibles + alias antiguos)
-      if (cmd === '/stickers' || cmd === '/m-stickers' || cmd === '/m-sticker' || cmd === '/m-media') {
-        await sock.sendMessage(jid, { text: await pythonMenu('category', 'stickers') }, { quoted: msg })
+      // Categorías nuevas + alias antiguos
+      if (cmd === '/creacion' || cmd === '/creación' || cmd === '/stickers' || cmd === '/m-stickers' || cmd === '/m-sticker' || cmd === '/m-media') {
+        await sock.sendMessage(jid, { text: await pythonMenu('category', 'creacion') }, { quoted: msg })
         return
       }
-      if (cmd === '/utilidad' || cmd === '/m-utilidad' || cmd === '/m-util' || cmd === '/m-ayuda') {
-        await sock.sendMessage(jid, { text: await pythonMenu('category', 'utilidad') }, { quoted: msg })
+      if (cmd === '/herramientas' || cmd === '/utilidad' || cmd === '/m-utilidad' || cmd === '/m-util' || cmd === '/m-ayuda') {
+        await sock.sendMessage(jid, { text: await pythonMenu('category', 'herramientas') }, { quoted: msg })
         return
       }
-      if (cmd === '/relaciones' || cmd === '/m-relaciones' || cmd === '/m-relacion' || cmd === '/m-pareja') {
-        await sock.sendMessage(jid, { text: await pythonMenu('category', 'relaciones') }, { quoted: msg })
+      if (cmd === '/vinculos' || cmd === '/vínculos' || cmd === '/relaciones' || cmd === '/m-relaciones' || cmd === '/m-relacion' || cmd === '/m-pareja') {
+        await sock.sendMessage(jid, { text: await pythonMenu('category', 'vinculos') }, { quoted: msg })
         return
       }
-      if (cmd === '/juegos' || cmd === '/m-juegos' || cmd === '/m-juego' || cmd === '/m-games') {
-        await sock.sendMessage(jid, { text: await pythonMenu('category', 'juegos') }, { quoted: msg })
+      if (cmd === '/diversion' || cmd === '/diversión' || cmd === '/juegos' || cmd === '/m-juegos' || cmd === '/m-juego' || cmd === '/m-games') {
+        await sock.sendMessage(jid, { text: await pythonMenu('category', 'diversion') }, { quoted: msg })
         return
       }
-      if (cmd === '/grupo' || cmd === '/m-grupos' || cmd === '/m-grupo' || cmd === '/m-group') {
-        await sock.sendMessage(jid, { text: await pythonMenu('category', 'grupos') }, { quoted: msg })
+      if (cmd === '/comunidad' || cmd === '/grupo' || cmd === '/m-grupos' || cmd === '/m-grupo' || cmd === '/m-group') {
+        await sock.sendMessage(jid, { text: await pythonMenu('category', 'comunidad') }, { quoted: msg })
         return
       }
-      if (cmd === '/moderacion' || cmd === '/m-mod' || cmd === '/m-moderacion' || cmd === '/m-moderation') {
-        await sock.sendMessage(jid, { text: await pythonMenu('category', 'mod') }, { quoted: msg })
+      if (cmd === '/seguridad' || cmd === '/moderacion' || cmd === '/m-mod' || cmd === '/m-moderacion' || cmd === '/m-moderation') {
+        await sock.sendMessage(jid, { text: await pythonMenu('category', 'seguridad') }, { quoted: msg })
         return
       }
 
@@ -2241,7 +2242,7 @@ async function startBot() {
 
       if (cmd === '/hola') {
         await sock.sendMessage(jid, {
-          text: '¡Hola! 👋\nUsa */menu* para ver categorías o */menuglobal* para la lista completa de comandos.'
+          text: '¡Hola! 👋\nUsa */menu* para ver categorías o */menu-global* para la lista completa de comandos.'
         }, { quoted: msg })
         return
       }
@@ -2278,7 +2279,7 @@ async function startBot() {
 *v3.2.1*
 • \`/s-a\` con audio y barra al 100 %
 
-Usa \`/menu\` o \`/menuglobal\` para la lista completa.`
+Usa \`/menu\` o \`/menu-global\` para la lista completa.`
         }, { quoted: msg })
         return
       }
@@ -3608,7 +3609,9 @@ Usa \`/menu\` o \`/menuglobal\` para la lista completa.`
       // ---- Comando desconocido: sugerencias por cercanía ----
       if (rawCmd.startsWith('/') && cmd.length > 2) {
         const catalog = [
-          'menu', 'menuglobal', 'menuadmin', 'estado', 'm-stickers', 'm-utilidad', 'm-relaciones', 'm-juegos', 'm-grupos', 'm-mod',
+          'menu', 'menuglobal', 'menu-global', 'menuadmin', 'estado',
+          'creacion', 'herramientas', 'vinculos', 'diversion', 'comunidad', 'seguridad',
+          'm-stickers', 'm-utilidad', 'm-relaciones', 'm-juegos', 'm-grupos', 'm-mod',
           's', 'sticker', 'stk', 'st', 'vrit', 'texto', 'qr', 'revelar', 'reveal', 'ver', 'cut', 'stimg', 'stmp4', 'st2mp4', 'stickervideo', 'vd', 'vdmp3', 'tomp3', 'mp3', 's-a', 'sa', 's-audio', 'stickeraudio', 'tts', 'steal', 'robar',
           'novios', 'casarse', 'aceptar', 'rechazar', 'romper', 'pareja',
           '8ball', 'suerte', 'beso', 'golpe', 'abrazo', 'matar', 'bailar', 'patada',
