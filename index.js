@@ -851,20 +851,112 @@ async function stickerToImage(webpBuffer) {
   throw new Error('No se pudo convertir el sticker a imagen (¿WebP inválido o falta dwebp/ffmpeg?)')
 }
 
+/**
+ * Separa un WebP animado en frames individuales (ANMF → WebP estáticos).
+ * FFmpeg en muchas builds de Termux/Linux NO decodifica ANIM/ANMF; por eso
+ * extraemos los frames a mano y luego los ensamblamos a MP4.
+ */
+function extractAnimatedWebpFrames(webpBuffer) {
+  const buf = limpiarEncabezadoWebp(webpBuffer)
+  if (!buf || buf.length < 20) return null
+  if (buf.subarray(0, 4).toString() !== 'RIFF' || buf.subarray(8, 12).toString() !== 'WEBP') return null
+
+  const frames = []
+  let offset = 12
+  let canvasW = 0
+  let canvasH = 0
+  let bgColor = 0
+  let loopCount = 0
+  let isAnim = false
+
+  while (offset + 8 <= buf.length) {
+    const fourcc = buf.subarray(offset, offset + 4).toString('ascii')
+    const size = buf.readUInt32LE(offset + 4)
+    const dataStart = offset + 8
+    const dataEnd = dataStart + size
+    if (dataEnd > buf.length) break
+
+    if (fourcc === 'VP8X' && size >= 10) {
+      const flags = buf[dataStart]
+      isAnim = !!(flags & 0x02)
+      // canvas size = 24-bit + 1
+      canvasW = 1 + (buf[dataStart + 4] | (buf[dataStart + 5] << 8) | (buf[dataStart + 6] << 16))
+      canvasH = 1 + (buf[dataStart + 7] | (buf[dataStart + 8] << 8) | (buf[dataStart + 9] << 16))
+    } else if (fourcc === 'ANIM' && size >= 6) {
+      bgColor = buf.readUInt32LE(dataStart)
+      loopCount = buf.readUInt16LE(dataStart + 4)
+      isAnim = true
+    } else if (fourcc === 'ANMF' && size >= 16) {
+      const frameX = 2 * (buf[dataStart] | (buf[dataStart + 1] << 8) | (buf[dataStart + 2] << 16))
+      const frameY = 2 * (buf[dataStart + 3] | (buf[dataStart + 4] << 8) | (buf[dataStart + 5] << 16))
+      const frameW = 1 + (buf[dataStart + 6] | (buf[dataStart + 7] << 8) | (buf[dataStart + 8] << 16))
+      const frameH = 1 + (buf[dataStart + 9] | (buf[dataStart + 10] << 8) | (buf[dataStart + 11] << 16))
+      const duration = buf[dataStart + 12] | (buf[dataStart + 13] << 8) | (buf[dataStart + 14] << 16)
+      const frameFlags = buf[dataStart + 15]
+      // payload: nested chunks (ALPH / VP8 / VP8L)
+      let payload = buf.subarray(dataStart + 16, dataEnd)
+      // local chunks may need padding alignment when building RIFF
+      // Build a minimal single-frame WebP for this frame payload
+      const hasAlpha = payload.length >= 4 && payload.subarray(0, 4).toString() === 'ALPH'
+      // VP8X for this frame
+      const vp8xFlags = hasAlpha ? 0x10 : 0x00
+      const vp8x = Buffer.alloc(10)
+      vp8x[0] = vp8xFlags
+      const w1 = frameW - 1
+      const h1 = frameH - 1
+      vp8x[4] = w1 & 0xff; vp8x[5] = (w1 >> 8) & 0xff; vp8x[6] = (w1 >> 16) & 0xff
+      vp8x[7] = h1 & 0xff; vp8x[8] = (h1 >> 8) & 0xff; vp8x[9] = (h1 >> 16) & 0xff
+
+      // pad payload to even
+      let bodyParts = [Buffer.from('VP8X'), Buffer.alloc(4), vp8x]
+      bodyParts[1].writeUInt32LE(vp8x.length, 0)
+      // append payload chunks as-is (already chunked)
+      let pay = Buffer.from(payload)
+      if (pay.length % 2 === 1) pay = Buffer.concat([pay, Buffer.from([0])])
+      bodyParts.push(pay)
+
+      const body = Buffer.concat(bodyParts)
+      const riffSize = 4 + body.length
+      const header = Buffer.alloc(12)
+      header.write('RIFF', 0)
+      header.writeUInt32LE(riffSize, 4)
+      header.write('WEBP', 8)
+      const frameWebp = Buffer.concat([header, body])
+      frames.push({
+        webp: frameWebp,
+        durationMs: duration || 100,
+        x: frameX,
+        y: frameY,
+        w: frameW,
+        h: frameH,
+        dispose: !!(frameFlags & 1),
+        blend: !(frameFlags & 2)
+      })
+    }
+
+    offset = dataEnd + (size % 2) // pad to even
+  }
+
+  if (!frames.length) return null
+  return { frames, canvasW: canvasW || frames[0].w, canvasH: canvasH || frames[0].h, loopCount, isAnim: true }
+}
+
 async function stickerToMp4(webpBuffer, audioBuffer) {
   const { execFile } = require('child_process')
   const runBin = (bin, args, timeout = 60000) => new Promise((resolve, reject) => {
-    execFile(bin, args, { timeout, maxBuffer: 4 * 1024 * 1024 }, (err, stdout, stderr) => {
-      if (err) return reject(new Error(String(stderr || err.message || 'Error ejecutando ' + bin).slice(0, 220)))
+    execFile(bin, args, { timeout, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => {
+      if (err) return reject(new Error(String(stderr || err.message || 'Error ejecutando ' + bin).slice(0, 280)))
       resolve(stdout)
     })
   })
 
   const id = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
   const entrada = tempPath(`stmp4_${id}`, '.webp')
+  const entradaClean = tempPath(`stmp4c_${id}`, '.webp')
   const salida = tempPath(`stmp4_${id}`, '.mp4')
-  const audioPath = audioBuffer ? tempPath(`stmp4_audio_${id}`, '.ogg') : null
+  const audioPath = audioBuffer && audioBuffer.length > 50 ? tempPath(`stmp4_audio_${id}`, '.ogg') : null
   const pngPath = tempPath(`stmp4_frame_${id}`, '.png')
+  const framesDir = path.join(require('os').tmpdir(), `stmp4_frames_${id}`)
   const clean = limpiarEncabezadoWebp(webpBuffer)
   if (!clean || clean.length < 20 || clean.subarray(0, 4).toString() !== 'RIFF') {
     throw new Error('El sticker descargado no es un WebP válido. Prueba responder directamente al sticker original.')
@@ -872,7 +964,29 @@ async function stickerToMp4(webpBuffer, audioBuffer) {
   fs.writeFileSync(entrada, clean)
   if (audioPath) fs.writeFileSync(audioPath, audioBuffer)
 
-  const cleanup = () => safeUnlink(entrada, salida, audioPath, pngPath)
+  // Quitar EXIF de WhatsApp
+  let inputWebp = entrada
+  try {
+    const img = await getWebpmuxImage(clean)
+    img.exif = undefined
+    const stripped = await img.save(null)
+    if (stripped && stripped.length > 20) {
+      fs.writeFileSync(entradaClean, stripped)
+      inputWebp = entradaClean
+    }
+  } catch (_) {}
+
+  const cleanup = () => {
+    safeUnlink(entrada, entradaClean, salida, audioPath, pngPath)
+    try {
+      if (fs.existsSync(framesDir)) {
+        for (const f of fs.readdirSync(framesDir)) {
+          try { fs.unlinkSync(path.join(framesDir, f)) } catch (_) {}
+        }
+        fs.rmdirSync(framesDir)
+      }
+    } catch (_) {}
+  }
   const validOutput = () => fs.existsSync(salida) && fs.statSync(salida).size > 500
   const readOutput = () => {
     if (!validOutput()) throw new Error('FFmpeg no generó un MP4 válido.')
@@ -882,20 +996,99 @@ async function stickerToMp4(webpBuffer, audioBuffer) {
   }
   let lastError = ''
 
+  const maxDur = Math.max(2, Math.min(Number(config.STICKER_DURATION) || 8, 12))
+
+  const muxVideoArgs = (videoInputArgs, durationSec) => {
+    const args = ['-y', '-hide_banner', '-loglevel', 'error', ...videoInputArgs]
+    if (audioPath) args.push('-i', audioPath)
+    args.push('-map', '0:v:0')
+    if (audioPath) args.push('-map', '1:a:0?')
+    else args.push('-an')
+    args.push(
+      '-t', String(durationSec),
+      '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p',
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p',
+      '-movflags', '+faststart'
+    )
+    if (audioPath) args.push('-c:a', 'aac', '-b:a', '96k', '-shortest')
+    args.push(salida)
+    return args
+  }
+
   try {
-    // Primero: FFmpeg procesa el WebP animado directamente, conservando sus frames.
+    // === Estrategia A: extraer frames ANMF manualmente (la más fiable) ===
     try {
-      const args = ['-y', '-hide_banner', '-loglevel', 'error', '-i', entrada]
+      const srcBuf = fs.readFileSync(inputWebp)
+      const parsed = extractAnimatedWebpFrames(srcBuf)
+      if (parsed && parsed.frames.length) {
+        fs.mkdirSync(framesDir, { recursive: true })
+        const pngFiles = []
+        let totalMs = 0
+        for (let i = 0; i < parsed.frames.length; i++) {
+          const fr = parsed.frames[i]
+          const wPath = path.join(framesDir, `f_${String(i).padStart(3, '0')}.webp`)
+          const pPath = path.join(framesDir, `f_${String(i).padStart(3, '0')}.png`)
+          fs.writeFileSync(wPath, fr.webp)
+          // Convertir frame estático WebP → PNG (ffmpeg SÍ lee WebP estático)
+          try {
+            await runFfmpeg([
+              '-y', '-hide_banner', '-loglevel', 'error',
+              '-i', wPath, '-frames:v', '1', '-update', '1', pPath
+            ], 20000)
+          } catch (_) {
+            try {
+              await runBin('dwebp', [wPath, '-o', pPath], 15000)
+            } catch (__) {}
+          }
+          if (fs.existsSync(pPath) && fs.statSync(pPath).size > 40) {
+            pngFiles.push({ file: pPath, durationMs: Math.max(30, fr.durationMs || 100) })
+            totalMs += Math.max(30, fr.durationMs || 100)
+          }
+        }
+
+        if (pngFiles.length >= 1) {
+          // Lista de concat demuxer con duraciones reales
+          const listFile = path.join(framesDir, 'list.txt')
+          const lines = []
+          for (const pf of pngFiles) {
+            const esc = pf.file.replace(/'/g, "'\\''")
+            lines.push(`file '${esc}'`)
+            lines.push(`duration ${(pf.durationMs / 1000).toFixed(3)}`)
+          }
+          // última imagen se repite sin duration según regla concat
+          const last = pngFiles[pngFiles.length - 1].file.replace(/'/g, "'\\''")
+          lines.push(`file '${last}'`)
+          fs.writeFileSync(listFile, lines.join('\n'))
+
+          const durSec = audioPath
+            ? maxDur
+            : Math.min(maxDur, Math.max(0.5, totalMs / 1000))
+          await runFfmpeg(muxVideoArgs([
+            '-f', 'concat', '-safe', '0', '-i', listFile
+          ], durSec), 90000)
+          if (validOutput()) return readOutput()
+        }
+      }
+    } catch (e) {
+      lastError = e.message || String(e)
+      safeUnlink(salida)
+    }
+
+    // === Estrategia B: ffmpeg directo (solo si el build soporta WebP animado) ===
+    try {
+      const args = ['-y', '-hide_banner', '-loglevel', 'error', '-i', inputWebp]
       if (audioPath) args.push('-i', audioPath)
       args.push('-map', '0:v:0')
       if (audioPath) args.push('-map', '1:a:0?')
       else args.push('-an')
       args.push(
-        '-t', '6', '-vf', 'fps=15,scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p',
-        '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p'
+        '-t', String(maxDur),
+        '-vf', 'fps=12,scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p',
+        '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p',
+        '-movflags', '+faststart'
       )
       if (audioPath) args.push('-c:a', 'aac', '-b:a', '96k', '-shortest')
-      args.push('-movflags', '+faststart', salida)
+      args.push(salida)
       await runFfmpeg(args, 90000)
       if (validOutput()) return readOutput()
     } catch (e) {
@@ -903,25 +1096,52 @@ async function stickerToMp4(webpBuffer, audioBuffer) {
       safeUnlink(salida)
     }
 
-    // Segundo: si el WebP animado no es compatible con FFmpeg, genera un MP4
-    // estático a partir del primer frame. Es un fallback, no simula animación.
+    // === Estrategia C: un solo frame estático (stimg-like) → video corto ===
     try {
-      await runBin('dwebp', [entrada, '-o', pngPath], 30000)
-      if (!fs.existsSync(pngPath) || fs.statSync(pngPath).size < 40) {
-        throw new Error('No se pudo extraer el primer frame del sticker.')
+      let gotPng = false
+      try {
+        await runBin('dwebp', [inputWebp, '-o', pngPath], 30000)
+        gotPng = fs.existsSync(pngPath) && fs.statSync(pngPath).size > 40
+      } catch (_) {}
+      if (!gotPng) {
+        await runFfmpeg([
+          '-y', '-hide_banner', '-loglevel', 'error',
+          '-i', inputWebp, '-frames:v', '1', '-update', '1', pngPath
+        ], 30000)
+        gotPng = fs.existsSync(pngPath) && fs.statSync(pngPath).size > 40
       }
+      // Si el demuxer falla por ANIM, intentar primer ANMF extraído
+      if (!gotPng) {
+        const parsed = extractAnimatedWebpFrames(fs.readFileSync(inputWebp))
+        if (parsed && parsed.frames[0]) {
+          const w0 = tempPath('st1', '.webp')
+          fs.writeFileSync(w0, parsed.frames[0].webp)
+          try {
+            await runFfmpeg([
+              '-y', '-hide_banner', '-loglevel', 'error',
+              '-i', w0, '-frames:v', '1', '-update', '1', pngPath
+            ], 20000)
+            gotPng = fs.existsSync(pngPath) && fs.statSync(pngPath).size > 40
+          } finally {
+            safeUnlink(w0)
+          }
+        }
+      }
+      if (!gotPng) throw new Error('No se pudo extraer ningún frame del sticker.')
+
       const args = ['-y', '-hide_banner', '-loglevel', 'error', '-loop', '1', '-i', pngPath]
       if (audioPath) args.push('-i', audioPath)
       args.push('-map', '0:v:0')
       if (audioPath) args.push('-map', '1:a:0?')
       else args.push('-an')
       args.push(
-        '-t', audioPath ? '6' : '2',
+        '-t', audioPath ? String(maxDur) : '2',
         '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p',
-        '-r', '8', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p'
+        '-r', '8', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p',
+        '-movflags', '+faststart'
       )
       if (audioPath) args.push('-c:a', 'aac', '-b:a', '96k', '-shortest')
-      args.push('-movflags', '+faststart', salida)
+      args.push(salida)
       await runFfmpeg(args, 60000)
       if (validOutput()) return readOutput()
     } catch (e) {
@@ -932,7 +1152,7 @@ async function stickerToMp4(webpBuffer, audioBuffer) {
     throw new Error(
       'No se pudo convertir el sticker a MP4. ' +
       (lastError ? `Detalle: ${lastError.slice(0, 150)}. ` : '') +
-      'Comprueba que FFmpeg y libwebp estén instalados en Termux.'
+      'Comprueba: pkg install ffmpeg'
     )
   } catch (e) {
     cleanup()
@@ -2821,7 +3041,7 @@ Usa \`/menu\` o \`/menuglobal\` para la lista completa.`
               mimetype: 'video/mp4'
             }, { quoted: msg })
             setProgress(99)
-          }, 20000)
+          }, 35000)
         } catch (e) {
           await sock.sendMessage(jid, { text: '❌ Error /stmp4: ' + (e.message || 'No se pudo convertir el sticker.') + '\n\nComprueba en Termux: ffmpeg -version' }, { quoted: msg })
         }
