@@ -131,6 +131,9 @@ Algunos comandos que puedes encontrar:
 
 | Comando | Qué hace |
 |---|---|
+| `/s` | Convierte una inagen/video a sticker
+| `/s-a` | Convierte un video con audio a sticker con audio. |
+| `/cut` | Recorta un video/imagen a 1:1
 | `/hola` | Comprueba la respuesta del bot. |
 | `/estado` o `/status` | Muestra el estado del bot en el chat. |
 | `/version` o `/changelog` | Muestra la versión y novedades. |
@@ -141,8 +144,6 @@ Algunos comandos que puedes encontrar:
 | `/casarse @usuario` | Envía una propuesta dentro del bot. |
 | `/stimg` | Convierte en imagen un sticker al que respondas. |
 | `/stmp4` | Intenta convertir en video un sticker al que respondas (beta). |
-| `/cut` | Recorta a formato cuadrado el medio al que respondas. |
-| `/pin` | Busca imágenes; consulta el menú para ver su uso y límites. (beta)|
 | `/vd <link>` | Descarga contenido de enlaces compatibles si `yt-dlp` está instalado en termux. |
 
 Algunos comandos son exclusivos del propietario o de administradores, y otros solo funcionan al responder a una imagen, video o sticker. El menú del propio bot muestra la lista más fiable y la forma de usar cada comando de la versión instalada.
