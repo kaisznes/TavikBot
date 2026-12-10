@@ -4,6 +4,30 @@ TAVIK es un bot de WhatsApp con comandos para grupos, juegos, stickers, herramie
 
 **Repositorio oficial:** https://github.com/kaisznes/TavikBot
 
+## COMANDOS MAS UTILIZADOS
+
+| Comando | Qué hace |
+|---|---|
+| `/s` | Convierte una imagen/video a sticker |
+| `/s <link>` | Convierte una imagen de link a sticker |
+| `/s-a` | Convierte un video con audio a sticker con
+audio. |
+| `s-a <link>` | Convieete un video de link a sticker con audio
+| `/cut` | Recorta un video/imagen a 1:1 |
+| `/vdmp3` | Convierte un video a audio |
+| `/tts <texto>` | Convierte texto a audio |
+| `/version` o `/changelog` | Muestra la versión y novedades. |
+| `/creador` | Muestra información del creador y del pack. |
+| `/traducir` o `/tr` | Traduce un texto. |
+| `/novios @usuario` | Crea una relación dentro del bot. |
+| `/romper` | Termina la relación registrada. |
+| `/casarse @usuario` | Envía una propuesta dentro del bot. |
+| `/stimg` | Convierte en imagen un sticker al que respondas. |
+| `/stmp4` | Intenta convertir en video un sticker al que respondas (beta). |
+| `/vd <link>` | Descarga contenido de enlaces compatibles si `yt-dlp` está instalado en termux. |
+
+Consulta `/menu` para ver las categorías de comandos. 
+
 ---
 
 ## 1. Instalar Termux y preparar el teléfono
@@ -127,24 +151,7 @@ Para ver las categorías y la lista de comandos disponibles en tu versión:
 - `/menu` — abre el menú por categorías.
 - `/menuglobal` — muestra la lista global de comandos.
 
-Algunos comandos que puedes encontrar:
 
-| Comando | Qué hace |
-|---|---|
-| `/s` | Convierte una inagen/video a sticker
-| `/s-a` | Convierte un video con audio a sticker con audio. |
-| `/cut` | Recorta un video/imagen a 1:1
-| `/hola` | Comprueba la respuesta del bot. |
-| `/estado` o `/status` | Muestra el estado del bot en el chat. |
-| `/version` o `/changelog` | Muestra la versión y novedades. |
-| `/creador` | Muestra información del creador y del pack. |
-| `/traducir` o `/tr` | Traduce un texto. |
-| `/novios @usuario` | Crea una relación dentro del bot. |
-| `/romper` | Termina la relación registrada. |
-| `/casarse @usuario` | Envía una propuesta dentro del bot. |
-| `/stimg` | Convierte en imagen un sticker al que respondas. |
-| `/stmp4` | Intenta convertir en video un sticker al que respondas (beta). |
-| `/vd <link>` | Descarga contenido de enlaces compatibles si `yt-dlp` está instalado en termux. |
 
 Algunos comandos son exclusivos del propietario o de administradores, y otros solo funcionan al responder a una imagen, video o sticker. El menú del propio bot muestra la lista más fiable y la forma de usar cada comando de la versión instalada.
 
@@ -286,6 +293,24 @@ Lee el mensaje completo. No uses `git reset --hard`, `git clean` ni `git push --
 - Respeta las normas de WhatsApp y las leyes aplicables.
 
 ---
+
+# COMANDOS DE ADMINES
+
+| Comando | Qué hace |
+|---|---|
+|`/cooldown 1/2/3/4` | **Este comando solo funciona en grupos**, si está en 1, los mensajes son rapidos, si está en 2 tardan un poco mas en llegar, si esta en 3 el bot espera a terminar de responder a uno para responderle al otro y si está en 4 podras personalizar el tiempo en que tarde en llegar un comando ligero y un comando pesado. |
+| `/cdsticker <seg>` | Este comando cambia lo que tarda en llegar el sticker al usuario que lo utilice en in grupo, solo se puede si `/cooldown` esta en 4. |
+| `/cdmsj <seg>` | Cambia lo que tarda el mensaje del bot en llegar al grupo. | 
+| `/bot off • /bot on` | Si esta apagado nadie en el grupo puede usar los comandos excepto tu, si esta activado si pueden usarlo, (viene ñor defecto desactivado). |
+| `/grupos` | Muestra en que grupos esta el bot activado. |
+| `/privado on • /privado off` | Si esta activo las personas pueden usar el bot con mensajes directos al privado, si esta desactivado nadie puede usar comandos al privado, (solo afecta a ellos). |
+| `/name-bot <nombre>` | Cambia el nomnombrel bot, este nombre solo se muestra en los titulos de los menus. |
+| `stname <name> <author>` | Cambia el nombre del paquete y el dueño de los stickers que crea el bot. |
+
+Hay mas variedad de comandos para miembros y administrador, consulta `/menuadmin` para ver los comandos de administrador.
+
+---
+
 
 **TAVIK BOT**  
 Repositorio: https://github.com/kaisznes/TavikBot
