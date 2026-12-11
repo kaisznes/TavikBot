@@ -825,6 +825,9 @@ async function stickerToImage(webpBuffer) {
   const entrada = tempPath('sti', '.webp')
   const salida = tempPath('sto', '.png')
   const clean = limpiarEncabezadoWebp(webpBuffer)
+  if (!clean || clean.length < 20) {
+    throw new Error('Sticker vacío o inválido. Responde al sticker original.')
+  }
   fs.writeFileSync(entrada, clean)
   const tryRead = () => {
     if (fs.existsSync(salida) && fs.statSync(salida).size > 40) {
@@ -834,7 +837,7 @@ async function stickerToImage(webpBuffer) {
     }
     return null
   }
-  // 1) dwebp (mejor para stickers WA)
+  // 1) dwebp (mejor para stickers WA estáticos)
   try {
     await new Promise((resolve, reject) => {
       execFile('dwebp', [entrada, '-o', salida], { timeout: 20000 }, (err) => err ? reject(err) : resolve())
@@ -842,14 +845,62 @@ async function stickerToImage(webpBuffer) {
     const o = tryRead()
     if (o) return o
   } catch (_) {}
-  // 2) ffmpeg
+  // 2) ffmpeg — primer frame (funciona en animados y estáticos)
   try {
-    await runFfmpeg(['-y', '-i', entrada, '-frames:v', '1', '-update', '1', salida], 25000)
+    await runFfmpeg([
+      '-y', '-i', entrada,
+      '-vf', 'scale=iw:ih',
+      '-frames:v', '1',
+      '-update', '1',
+      '-f', 'image2',
+      salida
+    ], 30000)
     const o = tryRead()
     if (o) return o
   } catch (_) {}
+  // 3) ffmpeg con demuxer explícito
+  try {
+    await runFfmpeg([
+      '-y', '-c:v', 'libwebp', '-i', entrada,
+      '-frames:v', '1', '-f', 'image2', salida
+    ], 30000)
+    const o = tryRead()
+    if (o) return o
+  } catch (_) {}
+  // 4) Extraer primer frame de WebP animado a mano → dwebp / ffmpeg
+  try {
+    const anim = extractAnimatedWebpFrames(clean)
+    if (anim && anim.frames && anim.frames.length > 0) {
+      const frameWebp = anim.frames[0].webp
+      const framePath = tempPath('stiframe', '.webp')
+      fs.writeFileSync(framePath, frameWebp)
+      try {
+        await new Promise((resolve, reject) => {
+          execFile('dwebp', [framePath, '-o', salida], { timeout: 15000 }, (err) => err ? reject(err) : resolve())
+        })
+        const o = tryRead()
+        if (o) {
+          safeUnlink(framePath)
+          return o
+        }
+      } catch (_) {}
+      try {
+        await runFfmpeg(['-y', '-i', framePath, '-frames:v', '1', '-f', 'image2', salida], 15000)
+        const o = tryRead()
+        if (o) {
+          safeUnlink(framePath)
+          return o
+        }
+      } catch (_) {}
+      safeUnlink(framePath)
+    }
+  } catch (_) {}
   safeUnlink(entrada, salida)
-  throw new Error('No se pudo convertir el sticker a imagen (¿WebP inválido o falta dwebp/ffmpeg?)')
+  throw new Error(
+    'No se pudo convertir el sticker a imagen.\n' +
+    '• Responde al *sticker original* (no a un reenvío viejo).\n' +
+    '• Comprueba en Termux: `dwebp -version` y `ffmpeg -version`.'
+  )
 }
 
 /**
@@ -1798,38 +1849,41 @@ async function withProgress(sock, jid, msg, label, workFn, estimatedMs = 5000) {
 // ================== MENÚ (reestructurado) ==================
 function buildAdminMenu() {
   const cd = config.getCooldownConfig()
-  return `✦ *${config.botDisplayName}* · ADMIN
-_Solo el dueño_
-━━━━━━━━━━━━━━━━━━
+  return `┏━━━━━━━━━━━━━━━━━━━━┓
+┃  *${config.botDisplayName}* · ADMIN
+┣━━━━━━━━━━━━━━━━━━━━┫
+┃  _Solo el dueño_
+┗━━━━━━━━━━━━━━━━━━━━┛
 
 *CONTROL*
-/cooldown 1|2|3|4
-/cbsticker <seg>  /cdmsj <seg>
-/bot on  ·  /bot off  ·  /grupos
-/privado on|off
-/name-bot <nombre>
-/setphone <número>
+> /cooldown 1|2|3|4
+> /cbsticker <seg>  ·  /cdmsj <seg>
+> /bot on  ·  /bot off  ·  /grupos
+> /privado on|off
+> /name-bot <nombre>
+> /setphone <número>
 
 *STICKERS*
-/duracion  ·  /s-duracion <s>
-/limite on|off
-/stname Nombre | Autor
-/setaviso <jid>
+> /duracion  ·  /s-duracion <s>
+> /limite on|off
+> /stname Nombre | Autor
+> /setaviso <jid>
 
 *MOD*
-/mod  /filtro  /spam  /banear  /estado
+> /mod  ·  /filtro  ·  /spam  ·  /banear  ·  /estado
 
 *DEV / VIP*
-/m-list /m-set /m-reset /m-dump
-/vip /ping /uptime /botinfo
-/say /hidetag /calc /owner
+> /m-list /m-set /m-reset /m-dump
+> /vip /ping /uptime /botinfo
+> /say /hidetag /calc /owner
 
-━━━━━━━━━━━━━━━━━━
-Nombre visible: *${config.botDisplayName}*
+┏━━━━━━━━━━━━━━━━━━━━┓
+Nombre: *${config.botDisplayName}*
 Cooldown: *${cd.label}*
 Duración: *${config.STICKER_DURATION}s*
 Límite stk: *${config.LIMIT_ENABLED ? 'ON' : 'OFF'}*
-Privado DM: *${config.PRIVATE_COMMANDS ? 'ON' : 'OFF'}*`
+Privado DM: *${config.PRIVATE_COMMANDS ? 'ON' : 'OFF'}*
+┗━━━━━━━━━━━━━━━━━━━━┛`
 }
 
 function buildStatusMenu(jid) {
@@ -1844,13 +1898,15 @@ function buildStatusMenu(jid) {
       banear = s.ban ? 'ON' : 'OFF'
     }
   } catch (_) {}
-  return `📊 *Estado del bot*
-Cooldown: *${cd.label}*
-Stickers: *${config.STICKER_DURATION}s*
-Límite: *${config.LIMIT_ENABLED ? 'ON' : 'OFF'}*
-Privado: *${config.PRIVATE_COMMANDS ? 'ON' : 'OFF'}*
-Filtro: *${filtro}* · Spam: *${spam}* · Ban: *${banear}*
-Grupo bot: *${jid.endsWith('@g.us') ? (config.enabledGroups.has(jid) ? 'ON' : 'OFF') : 'DM'}*`
+  return `┏━━━━━━━━━━━━━━━━━━━━┓
+┃  📊 *Estado del bot*
+┗━━━━━━━━━━━━━━━━━━━━┛
+> Cooldown: *${cd.label}*
+> Stickers: *${config.STICKER_DURATION}s*
+> Límite: *${config.LIMIT_ENABLED ? 'ON' : 'OFF'}*
+> Privado: *${config.PRIVATE_COMMANDS ? 'ON' : 'OFF'}*
+> Filtro: *${filtro}* · Spam: *${spam}* · Ban: *${banear}*
+> Grupo bot: *${jid.endsWith('@g.us') ? (config.enabledGroups.has(jid) ? 'ON' : 'OFF') : 'DM'}*`
 }
 
 
@@ -2257,27 +2313,25 @@ async function startBot() {
 
       if (cmd === '/creador') {
         await sock.sendMessage(jid, {
-          text: `👑 *Creador del bot*\nPack: ${config.packName}\nAutor pack: ${config.packAuthor || '—'}\n\n*${config.botDisplayName}* · v3.3.1`
+          text: `👑 *Creador del bot*\nPack: ${config.packName}\nAutor pack: ${config.packAuthor || '—'}\n\n*${config.botDisplayName}* · v3.3.2`
         }, { quoted: msg })
         return
       }
 
       if (cmd === '/version' || cmd === '/ver' || cmd === '/changelog') {
         await sock.sendMessage(jid, {
-          text: `📦 *${config.botDisplayName} · v3.3.1*
+          text: `📦 *${config.botDisplayName} · v3.3.2*
 
-🔔 *v3.3.1* — 10/12/2026
-• \`/s\` y \`/s-a\` ya no se quedan en 90 %: menos pasadas ffmpeg, progreso real y tiempos ajustados
-• \`/stmp4\` reparado (video normal y sin audio) + aliases
+🔔 *v3.3.2* — 11/12/2026
+• Menús rediseñados con marco fino + prefijo \`>\` (estilo grisáceo, fácil de leer)
+• \`/stimg\` reparado (estáticos y animados) + aliases \`/toimg\` · \`/st2img\`
+• Conversión sticker→PNG más robusta (dwebp, ffmpeg y extracción de frames)
+
+*v3.3.1* — 10/12/2026
+• \`/s\` y \`/s-a\` ya no se quedan en 90 %
+• \`/stmp4\` reparado + aliases
 • \`/steal\` también roba stickers *con audio*
-• Eliminados comandos repetidos: /toimg, /tovideo, /setpack, /pin y aliases extra de setphone
-• Renombres: /cdmsj · /cbsticker · /bot on|off · /s-duracion
-• Cooldown 3–4: mensajes y stickers al mismo ritmo de respuesta
-• Menús rediseñados, ordenados y con descripciones
-• Muchas abreviaciones nuevas de comandos
-
-*v3.2.1*
-• \`/s-a\` con audio y barra al 100 %
+• Cooldown 3–4 unificado
 
 Usa \`/menu\` o \`/menu-global\` para la lista completa.`
         }, { quoted: msg })
@@ -2989,22 +3043,41 @@ Usa \`/menu\` o \`/menu-global\` para la lista completa.`
 
 
       // ---- /stimg ----
-      if (cmd === '/stimg') {
+      if (cmd === '/stimg' || cmd === '/toimg' || cmd === '/st2img') {
         await react(sock, msg, '⏳')
         try {
           let { target, quotedInner } = resolveQuotedMedia(msg, jid)
           if (!target || !quotedInner?.stickerMessage) {
+            // Fallback: último medio del chat si es sticker
+            const last = getLastMedia(jid)
+            if (last) {
+              const li = unwrapMessage(last.message) || last.message
+              if (li?.stickerMessage) {
+                target = last
+                quotedInner = li
+              }
+            }
+          }
+          if (!target || !quotedInner?.stickerMessage) {
             await react(sock, msg, '❌')
-            await sock.sendMessage(jid, { text: 'Responde a un *sticker* con /stimg' }, { quoted: msg })
+            await sock.sendMessage(jid, {
+              text: 'Responde a un *sticker* con /stimg\n(También: /toimg · /st2img)'
+            }, { quoted: msg })
             return
           }
           const buffer = await downloadMediaSafe(sock, target, quotedInner)
+          if (!buffer || buffer.length < 50) {
+            throw new Error('No se pudo descargar el sticker (vacío o expirado).')
+          }
           const png = await stickerToImage(buffer)
-          await sock.sendMessage(jid, { image: png, caption: 'Sticker → imagen' }, { quoted: msg })
+          await sock.sendMessage(jid, { image: png, caption: '🖼️ Sticker → imagen PNG' }, { quoted: msg })
           await react(sock, msg, '✅')
         } catch (e) {
           await react(sock, msg, '❌')
-          await sock.sendMessage(jid, { text: 'Error /stimg: ' + (e.message || '') }, { quoted: msg })
+          await sock.sendMessage(jid, {
+            text: '❌ Error /stimg: ' + (e.message || 'No se pudo convertir el sticker.') +
+                  '\n\nPrueba responder al sticker original o revisa dwebp/ffmpeg en Termux.'
+          }, { quoted: msg })
         }
         return
       }
@@ -3612,7 +3685,7 @@ Usa \`/menu\` o \`/menu-global\` para la lista completa.`
           'menu', 'menuglobal', 'menu-global', 'menuadmin', 'estado',
           'creacion', 'herramientas', 'vinculos', 'diversion', 'comunidad', 'seguridad',
           'm-stickers', 'm-utilidad', 'm-relaciones', 'm-juegos', 'm-grupos', 'm-mod',
-          's', 'sticker', 'stk', 'st', 'vrit', 'texto', 'qr', 'revelar', 'reveal', 'ver', 'cut', 'stimg', 'stmp4', 'st2mp4', 'stickervideo', 'vd', 'vdmp3', 'tomp3', 'mp3', 's-a', 'sa', 's-audio', 'stickeraudio', 'tts', 'steal', 'robar',
+          's', 'sticker', 'stk', 'st', 'vrit', 'texto', 'qr', 'revelar', 'reveal', 'ver', 'cut', 'stimg', 'toimg', 'st2img', 'stmp4', 'st2mp4', 'stickervideo', 'vd', 'vdmp3', 'tomp3', 'mp3', 's-a', 'sa', 's-audio', 'stickeraudio', 'tts', 'steal', 'robar',
           'novios', 'casarse', 'aceptar', 'rechazar', 'romper', 'pareja',
           '8ball', 'suerte', 'beso', 'golpe', 'abrazo', 'matar', 'bailar', 'patada',
           'cachetada', 'nalgada', 'acariciar', 'mordida', 'mirada', 'grito',
