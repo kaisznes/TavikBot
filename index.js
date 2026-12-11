@@ -1,11 +1,11 @@
 'use strict'
 
 /**
- * TAVIK Bot — v3.4.0
+ * TAVIK Bot — v3.4.1
  * Modular: stickers, juegos, relaciones, grupos, moderación, cooldown, ayuda, VIP, developer
  * Menú reestructurado: /menu (categorías) + /menu-global · /menuglobal
  * Categorías: /stickers · /descargas · /herramientas · /vinculos · /diversion · /comunidad · /seguridad
- * v3.4.0: menús limpios, descargas por plataforma, steal auto-pack, QR pairing, optimizaciones
+ * v3.4.1: menús limpios, descargas por plataforma, steal auto-pack, QR pairing, optimizaciones
  */
 
 const http = require('http')
@@ -144,6 +144,8 @@ async function pythonMenu(kind, category = '') {
 let isStarting = false
 let wasConnected = false
 let pairingAttempts = 0
+/** Acción pendiente de vinculación desde chat: { type, phone, method, owner, expires } */
+let pendingPhoneAction = null
 let reconnectTimer = null
 let reconnectAttempts = 0
 const soundStickerAudios = new Map()
@@ -688,18 +690,15 @@ function crearSticker(buffer, isAnimated = false, onProgress) {
     try {
       fs.writeFileSync(entrada, buffer)
 
-      // Pasadas reducidas para velocidad en Termux (v3.4.0).
-      // Primera pasada agresiva; solo más si supera ~950 KB.
+      // v3.4.1: pocas pasadas, primera agresiva (velocidad en Termux).
       const passes = isAnimated
         ? [
-            { size: 480, q: 32, fps: 9 },
-            { size: 400, q: 22, fps: 7 },
-            { size: 320, q: 16, fps: 6 }
+            { size: 400, q: 28, fps: 8 },
+            { size: 320, q: 18, fps: 6 }
           ]
         : [
-            { size: 512, q: 55 },
-            { size: 400, q: 35 },
-            { size: 320, q: 22 }
+            { size: 512, q: 50 },
+            { size: 360, q: 30 }
           ]
 
       let lastBuffer = null
@@ -723,7 +722,7 @@ function crearSticker(buffer, isAnimated = false, onProgress) {
               '-vf', `fps=${pass.fps},${filtro}`,
               '-vcodec', 'libwebp',
               '-lossless', '0',
-              '-compression_level', '4',
+              '-compression_level', '3',
               '-q:v', String(pass.q),
               '-loop', '0',
               '-an',
@@ -736,7 +735,7 @@ function crearSticker(buffer, isAnimated = false, onProgress) {
               '-vf', filtro,
               '-vcodec', 'libwebp',
               '-lossless', '0',
-              '-compression_level', '4',
+              '-compression_level', '3',
               '-q:v', String(pass.q),
               '-an',
               '-frames:v', '1',
@@ -745,7 +744,7 @@ function crearSticker(buffer, isAnimated = false, onProgress) {
 
         try {
           // Timeout más generoso en animados para no abortar a medias
-          await runFfmpeg(args, isAnimated ? 40000 : 25000)
+          await runFfmpeg(args, isAnimated ? 28000 : 18000)
           if (!fs.existsSync(salida) || fs.statSync(salida).size < 80) {
             lastError = new Error('WebP vacío')
             continue
@@ -1056,7 +1055,65 @@ async function stickerToMp4(webpBuffer, audioBuffer) {
   const even = (n) => Math.max(2, n - (n % 2))
 
   try {
-    // === A: frames ANMF + composición en canvas (evita bloques por frames parciales) ===
+    // === 1) ffmpeg directo (rápido) — prioridad v3.4.1 ===
+    try {
+      const args = ['-y', '-hide_banner', '-loglevel', 'error', '-i', inputWebp]
+      if (audioPath) args.push('-i', audioPath)
+      args.push('-map', '0:v:0')
+      if (audioPath) args.push('-map', '1:a:0?')
+      else args.push('-an')
+      args.push(
+        '-t', String(maxDur),
+        '-vf', 'fps=12,scale=trunc(iw/2)*2:trunc(ih/2)*2:flags=fast_bilinear,format=yuv420p',
+        '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '28', '-pix_fmt', 'yuv420p',
+        '-movflags', '+faststart'
+      )
+      if (audioPath) args.push('-c:a', 'aac', '-b:a', '96k', '-shortest')
+      args.push(salida)
+      await runFfmpeg(args, 45000)
+      if (validOutput()) return readOutput()
+    } catch (e) {
+      lastError = e.message || String(e)
+      safeUnlink(salida)
+    }
+
+    // === 2) un solo frame → video corto (muy rápido para estáticos) ===
+    try {
+      let gotPng = false
+      try {
+        await runBin('dwebp', [inputWebp, '-o', pngPath], 15000)
+        gotPng = fs.existsSync(pngPath) && fs.statSync(pngPath).size > 40
+      } catch (_) {}
+      if (!gotPng) {
+        await runFfmpeg([
+          '-y', '-hide_banner', '-loglevel', 'error',
+          '-i', inputWebp, '-frames:v', '1', '-update', '1', pngPath
+        ], 15000)
+        gotPng = fs.existsSync(pngPath) && fs.statSync(pngPath).size > 40
+      }
+      if (gotPng) {
+        const args = ['-y', '-hide_banner', '-loglevel', 'error', '-loop', '1', '-i', pngPath]
+        if (audioPath) args.push('-i', audioPath)
+        args.push('-map', '0:v:0')
+        if (audioPath) args.push('-map', '1:a:0?')
+        else args.push('-an')
+        args.push(
+          '-t', audioPath ? String(Math.min(maxDur, 8)) : '2',
+          '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2:flags=fast_bilinear,format=yuv420p',
+          '-r', '12', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '28', '-pix_fmt', 'yuv420p',
+          '-movflags', '+faststart'
+        )
+        if (audioPath) args.push('-c:a', 'aac', '-b:a', '96k', '-shortest')
+        args.push(salida)
+        await runFfmpeg(args, 30000)
+        if (validOutput()) return readOutput()
+      }
+    } catch (e) {
+      lastError = e.message || String(e)
+      safeUnlink(salida)
+    }
+
+    // === 3) frames ANMF (lento, solo si lo anterior falló) — máx 24 frames ===
     try {
       const srcBuf = fs.readFileSync(inputWebp)
       const parsed = extractAnimatedWebpFrames(srcBuf)
@@ -1064,107 +1121,60 @@ async function stickerToMp4(webpBuffer, audioBuffer) {
         fs.mkdirSync(framesDir, { recursive: true })
         const cw = even(parsed.canvasW || parsed.frames[0].w || 512)
         const ch = even(parsed.canvasH || parsed.frames[0].h || 512)
-
-        // Canvas negro/transparente de fondo
         const canvas0 = path.join(framesDir, 'canvas.png')
         await runFfmpeg([
           '-y', '-hide_banner', '-loglevel', 'error',
           '-f', 'lavfi', '-i', `color=c=black@0.0:s=${cw}x${ch}:d=0.04`,
           '-frames:v', '1', canvas0
-        ], 20000)
-
+        ], 12000)
         let canvasPath = canvas0
         const composed = []
         let totalMs = 0
-
-        for (let i = 0; i < parsed.frames.length; i++) {
+        const maxFrames = Math.min(parsed.frames.length, 24)
+        for (let i = 0; i < maxFrames; i++) {
           const fr = parsed.frames[i]
           const wPath = path.join(framesDir, `p_${String(i).padStart(3, '0')}.webp`)
           const patchPng = path.join(framesDir, `p_${String(i).padStart(3, '0')}.png`)
           const outPng = path.join(framesDir, `c_${String(i).padStart(3, '0')}.png`)
           fs.writeFileSync(wPath, fr.webp)
-
-          // Parche → PNG
           try {
-            await runFfmpeg([
-              '-y', '-hide_banner', '-loglevel', 'error',
-              '-i', wPath, '-frames:v', '1', '-update', '1', patchPng
-            ], 20000)
+            await runFfmpeg(['-y', '-hide_banner', '-loglevel', 'error', '-i', wPath, '-frames:v', '1', '-update', '1', patchPng], 12000)
           } catch (_) {
-            try { await runBin('dwebp', [wPath, '-o', patchPng], 15000) } catch (__) {}
+            try { await runBin('dwebp', [wPath, '-o', patchPng], 10000) } catch (__) {}
           }
           if (!fs.existsSync(patchPng) || fs.statSync(patchPng).size < 40) continue
-
           const x = Math.max(0, fr.x | 0)
           const y = Math.max(0, fr.y | 0)
-          // blend=1 → replace (sin alpha), blend=0 → alpha blend
-          const overlayFilter = fr.blend
-            ? `[0:v][1:v]overlay=${x}:${y}:format=auto[v]`
-            : `[0:v][1:v]overlay=${x}:${y}:format=auto:shortest=1[v]`
-
           try {
             await runFfmpeg([
               '-y', '-hide_banner', '-loglevel', 'error',
               '-i', canvasPath, '-i', patchPng,
-              '-filter_complex', overlayFilter,
+              '-filter_complex', `[0:v][1:v]overlay=${x}:${y}:format=auto[v]`,
               '-map', '[v]', '-frames:v', '1', outPng
-            ], 25000)
-          } catch (e) {
-            // Si falla overlay, usar el parche escalado al canvas
+            ], 15000)
+          } catch (_) {
             try {
               await runFfmpeg([
                 '-y', '-hide_banner', '-loglevel', 'error',
                 '-i', patchPng,
                 '-vf', `scale=${cw}:${ch}:force_original_aspect_ratio=decrease,pad=${cw}:${ch}:(ow-iw)/2:(oh-ih)/2:color=0x00000000`,
                 '-frames:v', '1', outPng
-              ], 20000)
-            } catch (_) {
-              lastError = e.message || String(e)
-              continue
-            }
+              ], 12000)
+            } catch (__) { continue }
           }
-
-          if (fs.existsSync(outPng) && fs.statSync(outPng).size > 40) {
-            composed.push({ file: outPng, durationMs: fr.durationMs })
-            totalMs += fr.durationMs
-            // dispose: tras mostrar, limpiar región o canvas completo
-            if (fr.dispose) {
-              const cleared = path.join(framesDir, `clr_${i}.png`)
-              await runFfmpeg([
-                '-y', '-hide_banner', '-loglevel', 'error',
-                '-f', 'lavfi', '-i', `color=c=black@0.0:s=${cw}x${ch}:d=0.04`,
-                '-frames:v', '1', cleared
-              ], 15000)
-              canvasPath = cleared
-            } else {
-              canvasPath = outPng
-            }
-          }
+          if (!fs.existsSync(outPng) || fs.statSync(outPng).size < 40) continue
+          const dur = Math.max(40, Math.min(fr.duration || 100, 500))
+          totalMs += dur
+          composed.push({ path: outPng, dur })
+          if (fr.dispose === 1) canvasPath = canvas0
+          else canvasPath = outPng
         }
-
-        if (composed.length >= 1) {
-          // Lista concat con duraciones reales del sticker
+        if (composed.length) {
           const listFile = path.join(framesDir, 'list.txt')
-          const lines = []
-          // Si hay audio más largo, repetir el ciclo de animación
-          const targetMs = audioPath ? maxDur * 1000 : Math.min(maxDur * 1000, Math.max(totalMs, 400))
-          let acc = 0
-          let guard = 0
-          while (acc < targetMs && guard < 400) {
-            for (const pf of composed) {
-              const esc = pf.file.replace(/'/g, "'\\''")
-              lines.push(`file '${esc}'`)
-              lines.push(`duration ${(pf.durationMs / 1000).toFixed(3)}`)
-              acc += pf.durationMs
-              guard++
-              if (acc >= targetMs) break
-            }
-          }
-          const last = composed[composed.length - 1].file.replace(/'/g, "'\\''")
-          lines.push(`file '${last}'`)
+          const lines = composed.map(c => `file '${c.path}'\nduration ${c.dur / 1000}`)
+          lines.push(`file '${composed[composed.length - 1].path}'`)
           fs.writeFileSync(listFile, lines.join('\n'))
-
-          const durSec = audioPath ? maxDur : Math.min(maxDur, Math.max(0.4, acc / 1000))
+          const durSec = Math.min(maxDur, Math.max(1, totalMs / 1000))
           const args = [
             '-y', '-hide_banner', '-loglevel', 'error',
             '-f', 'concat', '-safe', '0', '-i', listFile
@@ -1175,91 +1185,17 @@ async function stickerToMp4(webpBuffer, audioBuffer) {
           else args.push('-an')
           args.push(
             '-t', String(durSec),
-            '-vf', `scale=${cw}:${ch}:flags=lanczos,format=yuv420p`,
-            '-r', '20',
-            '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p',
+            '-vf', `scale=${cw}:${ch}:flags=fast_bilinear,format=yuv420p`,
+            '-r', '12',
+            '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '28', '-pix_fmt', 'yuv420p',
             '-movflags', '+faststart'
           )
-          if (audioPath) args.push('-c:a', 'aac', '-b:a', '128k', '-shortest')
+          if (audioPath) args.push('-c:a', 'aac', '-b:a', '96k', '-shortest')
           args.push(salida)
-          await runFfmpeg(args, 120000)
+          await runFfmpeg(args, 60000)
           if (validOutput()) return readOutput()
         }
       }
-    } catch (e) {
-      lastError = e.message || String(e)
-      safeUnlink(salida)
-    }
-
-    // === B: ffmpeg directo (si el build soporta WebP animado) ===
-    try {
-      const args = ['-y', '-hide_banner', '-loglevel', 'error', '-i', inputWebp]
-      if (audioPath) args.push('-i', audioPath)
-      args.push('-map', '0:v:0')
-      if (audioPath) args.push('-map', '1:a:0?')
-      else args.push('-an')
-      args.push(
-        '-t', String(maxDur),
-        '-vf', 'fps=15,scale=trunc(iw/2)*2:trunc(ih/2)*2:flags=lanczos,format=yuv420p',
-        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p',
-        '-movflags', '+faststart'
-      )
-      if (audioPath) args.push('-c:a', 'aac', '-b:a', '128k', '-shortest')
-      args.push(salida)
-      await runFfmpeg(args, 90000)
-      if (validOutput()) return readOutput()
-    } catch (e) {
-      lastError = e.message || String(e)
-      safeUnlink(salida)
-    }
-
-    // === C: un solo frame estático → video corto ===
-    try {
-      let gotPng = false
-      try {
-        await runBin('dwebp', [inputWebp, '-o', pngPath], 30000)
-        gotPng = fs.existsSync(pngPath) && fs.statSync(pngPath).size > 40
-      } catch (_) {}
-      if (!gotPng) {
-        await runFfmpeg([
-          '-y', '-hide_banner', '-loglevel', 'error',
-          '-i', inputWebp, '-frames:v', '1', '-update', '1', pngPath
-        ], 30000)
-        gotPng = fs.existsSync(pngPath) && fs.statSync(pngPath).size > 40
-      }
-      if (!gotPng) {
-        const parsed = extractAnimatedWebpFrames(fs.readFileSync(inputWebp))
-        if (parsed && parsed.frames[0]) {
-          const w0 = tempPath('st1', '.webp')
-          fs.writeFileSync(w0, parsed.frames[0].webp)
-          try {
-            await runFfmpeg([
-              '-y', '-hide_banner', '-loglevel', 'error',
-              '-i', w0, '-frames:v', '1', '-update', '1', pngPath
-            ], 20000)
-            gotPng = fs.existsSync(pngPath) && fs.statSync(pngPath).size > 40
-          } finally {
-            safeUnlink(w0)
-          }
-        }
-      }
-      if (!gotPng) throw new Error('No se pudo extraer ningún frame del sticker.')
-
-      const args = ['-y', '-hide_banner', '-loglevel', 'error', '-loop', '1', '-i', pngPath]
-      if (audioPath) args.push('-i', audioPath)
-      args.push('-map', '0:v:0')
-      if (audioPath) args.push('-map', '1:a:0?')
-      else args.push('-an')
-      args.push(
-        '-t', audioPath ? String(maxDur) : '2',
-        '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2:flags=lanczos,format=yuv420p',
-        '-r', '15', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p',
-        '-movflags', '+faststart'
-      )
-      if (audioPath) args.push('-c:a', 'aac', '-b:a', '128k', '-shortest')
-      args.push(salida)
-      await runFfmpeg(args, 60000)
-      if (validOutput()) return readOutput()
     } catch (e) {
       lastError = e.message || String(e)
       safeUnlink(salida)
@@ -1849,41 +1785,42 @@ async function withProgress(sock, jid, msg, label, workFn, estimatedMs = 5000) {
 // ================== MENÚ (reestructurado) ==================
 function buildAdminMenu() {
   const cd = config.getCooldownConfig()
-  return `┏━━━━━━━━━━━━━━━━━━━━┓
-┃  *${config.botDisplayName}* · ADMIN
-┣━━━━━━━━━━━━━━━━━━━━┫
-┃  _Solo el dueño_
-┗━━━━━━━━━━━━━━━━━━━━┛
+  const ownerCd = global.__tavikOwnerCooldown ? 'ON (prueba)' : 'OFF'
+  return `*${config.botDisplayName}* · *ADMIN*
+_Solo el dueño_
 
-*CONTROL*
-> /cooldown 1|2|3|4
-> /cbsticker <seg>  ·  /cdmsj <seg>
-> /bot on  ·  /bot off  ·  /grupos
-> /privado on|off
-> /name-bot <nombre>
-> /setphone <número>
+━━ CONTROL ━━
+▸ */cooldown* 1|2|3|4
+▸ */cbsticker* <seg>  ·  */cdmsj* <seg>
+▸ */ownercd* on|off  ·  prueba de esperas: *${ownerCd}*
+▸ */bot* on|off  ·  */grupos*
+▸ */privado* on|off
+▸ */name-bot* <nombre>
+▸ */setphone* <número>
+▸ */codigo*  ·  pedir código de vinculación
 
-*STICKERS*
-> /duracion  ·  /s-duracion <s>
-> /limite on|off
-> /stname Nombre | Autor
-> /setaviso <jid>
+━━ STICKERS ━━
+▸ */s-duracion* <s>  ·  actual *${config.STICKER_DURATION}s*
+▸ */limite* on|off
+▸ */stname* Nombre | Autor
+▸ */setaviso* <jid>
 
-*MOD*
-> /mod  ·  /filtro  ·  /spam  ·  /banear  ·  /estado
+━━ MOD ━━
+▸ */mod*  ·  */filtro*  ·  */spam*  ·  */banear*
+▸ */estado*
 
-*DEV / VIP*
-> /m-list /m-set /m-reset /m-dump
-> /vip /ping /uptime /botinfo
-> /say /hidetag /calc /owner
+━━ DEV / VIP ━━
+▸ */m-list* */m-set* */m-reset* */m-dump*
+▸ */vip* */ping* */uptime* */botinfo*
+▸ */say* */hidetag* */calc* */owner*
 
-┏━━━━━━━━━━━━━━━━━━━━┓
+──────────────
 Nombre: *${config.botDisplayName}*
 Cooldown: *${cd.label}*
-Duración: *${config.STICKER_DURATION}s*
+Duración stickers: *${config.STICKER_DURATION}s*
 Límite stk: *${config.LIMIT_ENABLED ? 'ON' : 'OFF'}*
 Privado DM: *${config.PRIVATE_COMMANDS ? 'ON' : 'OFF'}*
-┗━━━━━━━━━━━━━━━━━━━━┛`
+Teléfono bot: *${config.PHONE_NUMBER || '—'}*`
 }
 
 function buildStatusMenu(jid) {
@@ -1898,15 +1835,15 @@ function buildStatusMenu(jid) {
       banear = s.ban ? 'ON' : 'OFF'
     }
   } catch (_) {}
-  return `┏━━━━━━━━━━━━━━━━━━━━┓
-┃  📊 *Estado del bot*
-┗━━━━━━━━━━━━━━━━━━━━┛
-> Cooldown: *${cd.label}*
-> Stickers: *${config.STICKER_DURATION}s*
-> Límite: *${config.LIMIT_ENABLED ? 'ON' : 'OFF'}*
-> Privado: *${config.PRIVATE_COMMANDS ? 'ON' : 'OFF'}*
-> Filtro: *${filtro}* · Spam: *${spam}* · Ban: *${banear}*
-> Grupo bot: *${jid.endsWith('@g.us') ? (config.enabledGroups.has(jid) ? 'ON' : 'OFF') : 'DM'}*`
+  return `📊 *Estado del bot*
+
+▸ Cooldown: *${cd.label}*
+▸ Stickers: *${config.STICKER_DURATION}s*
+▸ Límite: *${config.LIMIT_ENABLED ? 'ON' : 'OFF'}*
+▸ Privado: *${config.PRIVATE_COMMANDS ? 'ON' : 'OFF'}*
+▸ Filtro: *${filtro}* · Spam: *${spam}* · Ban: *${banear}*
+▸ Grupo bot: *${jid.endsWith('@g.us') ? (config.enabledGroups.has(jid) ? 'ON' : 'OFF') : 'DM'}*
+▸ Owner-CD prueba: *${global.__tavikOwnerCooldown ? 'ON' : 'OFF'}*`
 }
 
 
@@ -2195,7 +2132,7 @@ async function startBot() {
       console.log(colorText('  ==> CONECTADO A WHATSAPP', 'green'))
       console.log(colorText('========================================', 'green'))
       console.log(colorText(`  Nombre visible: ${config.botDisplayName}`, 'cyan'))
-      console.log(colorText(`  Versión: 3.4.0`, 'cyan'))
+      console.log(colorText(`  Versión: 3.4.1`, 'cyan'))
       console.log(colorText('  Estado: listo', 'cyan'))
       console.log('')
       if (config.ANNOUNCE_ONLINE && config.ANNOUNCE_JID) {
@@ -2260,14 +2197,16 @@ async function startBot() {
       // Comandos de moderación
       if (await handleModerationCommands(cmd, msg, sock, jid, args)) return
 
-      // Cooldown comandos normales (owner normalmente exento; /ownercd on lo fuerza)
-      const isStickerCmd = ['/s', '/sticker', '/stk', '/st', '/vrit', '/s-a', '/sa', '/s-audio', '/stickeraudio', '/steal', '/robar', '/stimg', '/stmp4', '/st2mp4', '/toimg'].includes(cmd)
+      // Cooldown: owner exento salvo /ownercd on
+      const isStickerCmd = ['/s', '/sticker', '/stk', '/st', '/vrit', '/s-a', '/sa', '/s-audio', '/stickeraudio', '/steal', '/robar', '/stimg', '/stmp4', '/st2mp4', '/toimg', '/cut'].includes(cmd)
       const forceOwnerCd = Boolean(global.__tavikOwnerCooldown)
       if (cmd.startsWith('/') && (!ownerHere || forceOwnerCd)) {
+        // En modo prueba del dueño forzamos el mismo ritmo que un usuario (modo actual)
         const cd = checkCooldown(user, isStickerCmd ? 'sticker' : 'msg')
         if (!cd.ok) {
           await sock.sendMessage(jid, {
-            text: config.t('cooldown_wait', { left: cd.left, tipo: cd.tipo })
+            text: config.t('cooldown_wait', { left: cd.left, tipo: cd.tipo }) +
+              (forceOwnerCd && ownerHere ? '\n_(ownercd ON: te aplican las mismas esperas)_' : '')
           }, { quoted: msg })
           return
         }
@@ -2346,23 +2285,21 @@ async function startBot() {
 
       if (cmd === '/creador') {
         await sock.sendMessage(jid, {
-          text: `👑 *Creador del bot*\nPack: ${config.packName}\nAutor pack: ${config.packAuthor || '—'}\n\n*${config.botDisplayName}* · v3.4.0`
+          text: `👑 *Creador del bot*\nPack: ${config.packName}\nAutor pack: ${config.packAuthor || '—'}\n\n*${config.botDisplayName}* · v3.4.1`
         }, { quoted: msg })
         return
       }
 
       if (cmd === '/version' || cmd === '/ver' || cmd === '/changelog') {
         await sock.sendMessage(jid, {
-          text: '📦 *' + config.botDisplayName + ' · v3.4.0*\n\n' +
-            '🔔 *v3.4.0* — 11/12/2026\n' +
-            '• Menús rediseñados (más legibles en WhatsApp)\n' +
-            '• Categorías *Stickers* y *Descargas* separadas\n' +
-            '• Descargas: /tk /ig /fb /yt /x /pin /dl\n' +
-            '• /steal usa el pack global (nombre opcional)\n' +
-            '• /s recortar fuerza recorte 1:1\n' +
-            '• /ownercd on|off — dueño prueba cooldowns\n' +
-            '• Vinculación: código o QR + pantalla limpia\n' +
-            '• Stickers más rápidos (menos pasadas ffmpeg)\n\n' +
+          text: '📦 *' + config.botDisplayName + ' · v3.4.1*\n\n' +
+            '🔔 *v3.4.1*\n' +
+            '• Menús admin/estado/global rediseñados\n' +
+            '• /stmp4 más rápido (ffmpeg primero)\n' +
+            '• Stickers /s y /s-a más ágiles\n' +
+            '• /setphone y /codigo con /aceptar y /cancelar\n' +
+            '• /ownercd + settings que no se resetean al cargar\n' +
+            '• Descargas /tk /ig /fb /yt /x /pin /dl\n\n' +
             'Ayuda: */ayuda <comando>* · */menu*'
         }, { quoted: msg })
         return
@@ -2442,13 +2379,28 @@ async function startBot() {
         const sub = (args[1] || '').toLowerCase()
         if (sub === 'on' || sub === '1' || sub === 'si' || sub === 'sí') {
           global.__tavikOwnerCooldown = true
-          await sock.sendMessage(jid, { text: '🧪 *Owner cooldown ON*\nLos tiempos de espera y procesos pesados también te afectan a ti (para pruebas).' }, { quoted: msg })
+          // Marcar cooldown ya para que el siguiente comando espere
+          try { markCooldown(user, 'sticker'); markCooldown(user, 'msg') } catch (_) {}
+          const cd = config.getCooldownConfig()
+          await sock.sendMessage(jid, {
+            text: '🧪 *Owner cooldown ON*\n' +
+              'Ahora te aplican las mismas esperas que a los usuarios.\n' +
+              'Modo actual: *' + cd.label + '*\n' +
+              'Si no notas espera, sube a */cooldown 3* o */cooldown 4* (y /cbsticker 20).\n' +
+              'El siguiente comando de sticker tendrá que esperar.'
+          }, { quoted: msg })
         } else if (sub === 'off' || sub === '0' || sub === 'no') {
           global.__tavikOwnerCooldown = false
           await sock.sendMessage(jid, { text: '✅ *Owner cooldown OFF*\nVuelves a estar exento de cooldowns.' }, { quoted: msg })
         } else {
           const state = global.__tavikOwnerCooldown ? 'ON' : 'OFF'
-          await sock.sendMessage(jid, { text: `Owner cooldown actual: *${state}*\nUso: /ownercd on | off\nSirve para probar tiempos de stickers y comandos pesados como si fueras un usuario.` }, { quoted: msg })
+          const cd = config.getCooldownConfig()
+          await sock.sendMessage(jid, {
+            text: 'Owner cooldown: *' + state + '*\n' +
+              'Cooldown del bot: *' + cd.label + '*\n' +
+              'Uso: /ownercd on | off\n' +
+              'Con ON + /cooldown 3 o 4 notarás las esperas al crear stickers.'
+          }, { quoted: msg })
         }
         return
       }
@@ -2669,6 +2621,49 @@ if (cmd === '/cbsticker' || cmd === '/cdsticker' || cmd === '/cdstickers') {
       if (await handleDeveloper(cmd, msg, sock, jid, args, texto)) return
       if (await handleVip(cmd, msg, sock, jid, args, texto)) return
       if (await handleGroups(cmd, msg, sock, jid, args)) return
+      // ---- Confirmación de vinculación / cambio de número (antes de relaciones) ----
+      if (pendingPhoneAction && (cmd === '/aceptar' || cmd === '/cancelar' || cmd === '/rechazar')) {
+        const act = pendingPhoneAction
+        if (Date.now() > (act.expires || 0)) {
+          pendingPhoneAction = null
+          await sock.sendMessage(jid, { text: 'La solicitud de vinculación expiró. Usa /setphone o /codigo de nuevo.' }, { quoted: msg })
+          return
+        }
+        if (act.owner && user && String(act.owner).split('@')[0] !== String(user).split('@')[0] && !ownerHere) {
+          return
+        }
+        if (cmd === '/cancelar' || cmd === '/rechazar') {
+          pendingPhoneAction = null
+          await sock.sendMessage(jid, { text: '❌ Vinculación cancelada. No se cambió nada.' }, { quoted: msg })
+          return
+        }
+        // /aceptar [codigo|qr]
+        const methodArg = (args[1] || act.method || 'codigo').toLowerCase()
+        const preferQr = methodArg === 'qr' || methodArg === '2'
+        global.__tavikPreferQr = preferQr
+        config.PHONE_NUMBER = act.phone
+        config.saveSettings()
+        pendingPhoneAction = null
+        await sock.sendMessage(jid, {
+          text: '✅ *Aceptado*\nNúmero: *' + act.phone + '*\nMétodo: *' + (preferQr ? 'QR' : 'código') + '*\n\n' +
+            'Se limpiará la sesión y el bot se reiniciará.\n' +
+            'Mira la *terminal de Termux* para el código o QR.\n' +
+            'WhatsApp → Dispositivos vinculados → vincular.'
+        }, { quoted: msg })
+        // Borrar auth y salir para que start.sh / proceso reinicie pairing
+        setTimeout(() => {
+          try {
+            const authDir = path.join(__dirname, 'auth_info')
+            if (fs.existsSync(authDir)) fs.rmSync(authDir, { recursive: true, force: true })
+          } catch (e) {
+            console.error('No se pudo borrar auth_info:', e.message)
+          }
+          console.log(colorText('==> Reinicio por cambio/pedido de vinculación desde chat', 'yellow'))
+          process.exit(0)
+        }, 1500)
+        return
+      }
+
       if (await handleRelationships(cmd, msg, sock, jid)) return
       if (await handleGames(cmd, msg, sock, jid, args, texto)) return
 
@@ -2741,14 +2736,59 @@ if (cmd === '/cbsticker' || cmd === '/cdsticker' || cmd === '/cdstickers') {
         const num = texto.replace(/^\/setphone\s*/i, '').replace(/\D/g, '')
         if (!num || num.length < 8) {
           await sock.sendMessage(jid, {
-            text: 'Uso: /setphone <código+número>\nEjemplo ficticio: /setphone 19995550123\n\n⚠️ Tras cambiar el número debes borrar auth_info y volver a vincular.'
+            text: 'Uso: */setphone* <código+número>\nEj: /setphone 19995550123\n\nActual: *' + (config.PHONE_NUMBER || '—') + '*\nTambién: */codigo* para pedir código del número actual.'
           }, { quoted: msg })
           return
         }
-        config.PHONE_NUMBER = num
-        config.saveSettings()
+        pendingPhoneAction = {
+          type: 'change',
+          phone: num,
+          method: null,
+          owner: user,
+          expires: Date.now() + 120000
+        }
         await sock.sendMessage(jid, {
-          text: 'Número del bot actualizado en settings.json.\nBorra la carpeta *auth_info* y reinicia para vincular el nuevo número.'
+          text: '📱 *Cambiar número del bot*\n\n' +
+            'Nuevo número: *' + num + '*\n' +
+            'Número actual: *' + (config.PHONE_NUMBER || '—') + '*\n\n' +
+            '⚠️ Al aceptar, el bot se desvinculará de este WhatsApp y pedirá vincular el *nuevo* número.\n' +
+            'Si es una broma, tendrás que volver a vincular el número anterior desde Termux.\n\n' +
+            'Elige método:\n' +
+            '• */aceptar codigo* — código de emparejamiento\n' +
+            '• */aceptar qr* — código QR\n' +
+            '• */cancelar* — no cambiar nada\n\n' +
+            '_Expira en 2 minutos._'
+        }, { quoted: msg })
+        return
+      }
+
+      // ---- /codigo — pedir vinculación del número actual ----
+      if (cmd === '/codigo' || cmd === '/pairing' || cmd === '/vincular') {
+        if (!isOwner(msg, config.isOwnerNumber)) {
+          await sock.sendMessage(jid, { text: config.t('vip_only') }, { quoted: msg })
+          return
+        }
+        const phone = String(config.PHONE_NUMBER || '').replace(/\D/g, '')
+        if (!phone) {
+          await sock.sendMessage(jid, { text: 'No hay número configurado. Usa */setphone <número>* primero.' }, { quoted: msg })
+          return
+        }
+        pendingPhoneAction = {
+          type: 'recode',
+          phone,
+          method: null,
+          owner: user,
+          expires: Date.now() + 120000
+        }
+        await sock.sendMessage(jid, {
+          text: '🔐 *Código de vinculación*\n\n' +
+            'Número vinculado: *' + phone + '*\n\n' +
+            '¿Deseas pedir un código nuevo para este número?\n' +
+            'El bot se reiniciará y mostrará el código/QR en Termux.\n\n' +
+            '• */aceptar codigo* — código numérico\n' +
+            '• */aceptar qr* — código QR\n' +
+            '• */cancelar* — no hacer nada\n\n' +
+            '_Expira en 2 minutos._'
         }, { quoted: msg })
         return
       }

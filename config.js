@@ -126,7 +126,9 @@ function loadSettings() {
     }
 
     const sd = pick(data, 'STICKER_DURATION', 'stickerDuration')
-    if (typeof sd === 'number') STICKER_DURATION = sd
+    if (sd !== undefined && sd !== null && !Number.isNaN(Number(sd))) {
+      STICKER_DURATION = Math.max(1, Math.min(STICKER_DURATION_MAX, Number(sd)))
+    }
 
     const lim = pick(data, 'LIMIT_ENABLED', 'limitEnabled')
     if (typeof lim === 'boolean') LIMIT_ENABLED = lim
@@ -146,11 +148,11 @@ function loadSettings() {
     if (typeof aon === 'boolean') ANNOUNCE_ONLINE = aon
 
     const cm = pick(data, 'COOLDOWN_MODE', 'cooldownMode')
-    if (typeof cm === 'number') COOLDOWN_MODE = cm
+    if (cm !== undefined && cm !== null && !Number.isNaN(Number(cm))) COOLDOWN_MODE = Number(cm)
     const cds = pick(data, 'CD_STICKER_SEC', 'cdStickerSec')
-    if (typeof cds === 'number') CD_STICKER_SEC = cds
+    if (cds !== undefined && cds !== null && !Number.isNaN(Number(cds))) CD_STICKER_SEC = Number(cds)
     const cdm = pick(data, 'CD_MSG_SEC', 'cdMsgSec')
-    if (typeof cdm === 'number') CD_MSG_SEC = cdm
+    if (cdm !== undefined && cdm !== null && !Number.isNaN(Number(cdm))) CD_MSG_SEC = Number(cdm)
 
     const priv = pick(data, 'PRIVATE_COMMANDS', 'privateCommands')
     if (typeof priv === 'boolean') PRIVATE_COMMANDS = priv
@@ -173,6 +175,11 @@ function loadSettings() {
         if (typeof v === 'string') customTexts[k] = v
       }
     }
+    // No se sobrescribe el archivo al cargar: solo se leen valores.
+    // Si falta una clave nueva, se usa el default en memoria hasta el próximo saveSettings().
+    try {
+      console.log('[settings] Cargado settings.json · duración=' + STICKER_DURATION + 's · cooldown=' + COOLDOWN_MODE + ' · pack=' + packName)
+    } catch (_) {}
   } catch (e) {
     console.error('No se pudo cargar settings.json:', e.message)
   }
