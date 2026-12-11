@@ -186,38 +186,62 @@ function checkLimit(jid) {
  * type: 'sticker' | 'msg'
  * sequential: si true, solo 1 comando a la vez por usuario
  */
+function cdKey(userJid) {
+  // Solo dígitos: evita desajustes @s.whatsapp.net vs @lid vs device
+  const d = String(userJid || '').replace(/\D/g, '')
+  return d || String(userJid || '')
+}
+
 function checkCooldown(userJid, type = 'msg') {
   const cfg = config.getCooldownConfig()
   const now = Date.now()
+  const key = cdKey(userJid)
 
-  if (cfg.sequential && processing.has(userJid)) {
-    return { ok: false, left: 1, tipo: 'procesando' }
+  if (cfg.sequential && (processing.has(key) || processing.has(userJid))) {
+    return { ok: false, left: 1, tipo: 'procesando', leftMs: 1000 }
   }
 
   const map = type === 'sticker' ? lastStickerAt : lastMsgAt
   const waitMs = type === 'sticker' ? cfg.stickerMs : cfg.msgMs
-  if (waitMs <= 0) return { ok: true }
+  if (waitMs <= 0) return { ok: true, left: 0, leftMs: 0 }
 
-  const last = map.get(userJid) || 0
+  const last = map.get(key) || map.get(userJid) || 0
   const leftMs = last + waitMs - now
   if (leftMs > 0) {
-    return { ok: false, left: Math.ceil(leftMs / 1000), tipo: type === 'sticker' ? 'sticker' : 'comando' }
+    return {
+      ok: false,
+      left: Math.ceil(leftMs / 1000),
+      leftMs,
+      tipo: type === 'sticker' ? 'sticker' : 'comando'
+    }
   }
-  return { ok: true }
+  return { ok: true, left: 0, leftMs: 0 }
 }
 
 function markCooldown(userJid, type = 'msg') {
   const now = Date.now()
-  if (type === 'sticker') lastStickerAt.set(userJid, now)
-  else lastMsgAt.set(userJid, now)
+  const key = cdKey(userJid)
+  if (type === 'sticker') {
+    lastStickerAt.set(key, now)
+    lastStickerAt.set(userJid, now)
+  } else {
+    lastMsgAt.set(key, now)
+    lastMsgAt.set(userJid, now)
+  }
 }
 
 function beginProcess(userJid) {
   const cfg = config.getCooldownConfig()
-  if (cfg.sequential) processing.add(userJid)
+  if (cfg.sequential) {
+    const key = cdKey(userJid)
+    processing.add(key)
+    processing.add(userJid)
+  }
 }
 
 function endProcess(userJid) {
+  const key = cdKey(userJid)
+  processing.delete(key)
   processing.delete(userJid)
 }
 
