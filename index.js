@@ -1,11 +1,11 @@
 'use strict'
 
 /**
- * TAVIK Bot — v3.4.1
+ * TAVIK Bot — v3.4.2
  * Modular: stickers, juegos, relaciones, grupos, moderación, cooldown, ayuda, VIP, developer
  * Menú reestructurado: /menu (categorías) + /menu-global · /menuglobal
  * Categorías: /stickers · /descargas · /herramientas · /vinculos · /diversion · /comunidad · /seguridad
- * v3.4.1: menús limpios, descargas por plataforma, steal auto-pack, QR pairing, optimizaciones
+ * v3.4.2: menús limpios, descargas por plataforma, steal auto-pack, QR pairing, optimizaciones
  */
 
 const http = require('http')
@@ -95,6 +95,41 @@ function beginProcess(user) {
 function endProcess(user) {
   if (typeof msgUtils.endProcess === 'function') return msgUtils.endProcess(user)
 }
+
+/** Cola por chat (modo 3+): un comando a la vez; el resto ve ⏳ */
+const chatBusyMap = new Map() // jid -> user
+const chatQueueMap = new Map() // jid -> [{msg,user,cmd,...}]
+
+function isChatBusy(jid) {
+  return chatBusyMap.has(jid)
+}
+function isCurrentJobUser(jid, user) {
+  const u = chatBusyMap.get(jid)
+  if (!u || !user) return false
+  return String(u).split('@')[0] === String(user).split('@')[0]
+}
+function setChatBusy(jid, user) {
+  if (jid) chatBusyMap.set(jid, user || true)
+}
+function clearChatBusy(jid) {
+  chatBusyMap.delete(jid)
+}
+function enqueueChatJob(jid, job) {
+  if (!jid) return
+  const q = chatQueueMap.get(jid) || []
+  // evitar duplicar el mismo mensaje
+  if (job?.msg?.key?.id && q.some(j => j?.msg?.key?.id === job.msg.key.id)) return
+  q.push(job)
+  chatQueueMap.set(jid, q)
+}
+function shiftChatJob(jid) {
+  const q = chatQueueMap.get(jid) || []
+  const next = q.shift()
+  if (!q.length) chatQueueMap.delete(jid)
+  else chatQueueMap.set(jid, q)
+  return next || null
+}
+
 const { runFfmpeg, tempPath, safeUnlink } = require('./src/utils/ffmpeg')
 const { handleGames } = require('./src/commands/games')
 const { handleRelationships } = require('./src/commands/relationships')
@@ -690,7 +725,7 @@ function crearSticker(buffer, isAnimated = false, onProgress) {
     try {
       fs.writeFileSync(entrada, buffer)
 
-      // v3.4.1: pocas pasadas, primera agresiva (velocidad en Termux).
+      // v3.4.2: pocas pasadas, primera agresiva (velocidad en Termux).
       const passes = isAnimated
         ? [
             { size: 400, q: 28, fps: 8 },
@@ -1050,14 +1085,20 @@ async function stickerToMp4(webpBuffer, audioBuffer) {
     return result
   }
   let lastError = ''
-  const maxDur = Math.max(2, Math.min(Number(config.STICKER_DURATION) || 8, 12))
+  const maxDur = Math.max(3, Math.min(Number(config.STICKER_DURATION) || 8, 30))
 
   const even = (n) => Math.max(2, n - (n % 2))
 
   try {
-    // === 1) ffmpeg directo (rápido) — prioridad v3.4.1 ===
+    // === 1) ffmpeg directo (rápido) — prioridad v3.4.2 ===
     try {
-      const args = ['-y', '-hide_banner', '-loglevel', 'error', '-i', inputWebp]
+      // stream_loop + ignore_loop: repite el sticker hasta maxDur (no se queda en 2s)
+      const args = [
+        '-y', '-hide_banner', '-loglevel', 'error',
+        '-stream_loop', '-1',
+        '-ignore_loop', '0',
+        '-i', inputWebp
+      ]
       if (audioPath) args.push('-i', audioPath)
       args.push('-map', '0:v:0')
       if (audioPath) args.push('-map', '1:a:0?')
@@ -1065,12 +1106,14 @@ async function stickerToMp4(webpBuffer, audioBuffer) {
       args.push(
         '-t', String(maxDur),
         '-vf', 'fps=12,scale=trunc(iw/2)*2:trunc(ih/2)*2:flags=fast_bilinear,format=yuv420p',
-        '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '28', '-pix_fmt', 'yuv420p',
+        '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '26', '-pix_fmt', 'yuv420p',
         '-movflags', '+faststart'
       )
-      if (audioPath) args.push('-c:a', 'aac', '-b:a', '96k', '-shortest')
+      if (audioPath) {
+        args.push('-c:a', 'aac', '-b:a', '96k')
+      }
       args.push(salida)
-      await runFfmpeg(args, 45000)
+      await runFfmpeg(args, 60000)
       if (validOutput()) return readOutput()
     } catch (e) {
       lastError = e.message || String(e)
@@ -1098,12 +1141,12 @@ async function stickerToMp4(webpBuffer, audioBuffer) {
         if (audioPath) args.push('-map', '1:a:0?')
         else args.push('-an')
         args.push(
-          '-t', audioPath ? String(Math.min(maxDur, 8)) : '2',
+          '-t', String(maxDur),
           '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2:flags=fast_bilinear,format=yuv420p',
           '-r', '12', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '28', '-pix_fmt', 'yuv420p',
           '-movflags', '+faststart'
         )
-        if (audioPath) args.push('-c:a', 'aac', '-b:a', '96k', '-shortest')
+        if (audioPath) args.push('-c:a', 'aac', '-b:a', '96k')
         args.push(salida)
         await runFfmpeg(args, 30000)
         if (validOutput()) return readOutput()
@@ -1674,140 +1717,92 @@ async function announce(sock, text) {
 
 // ================== PROGRESO ==================
 function makeBar(pct) {
-  const total = 10
-  const filled = Math.max(0, Math.min(total, Math.round(pct / 10)))
-  return '█'.repeat(filled) + '░'.repeat(total - filled)
+  // legacy no-op (ya no se muestran barras)
+  return ''
 }
 
 /**
- * Barra de progreso adaptativa + etapas reales.
- * workFn recibe setProgress(pct) para sincronizar con el trabajo real
- * (descarga, ffmpeg, exif…). Si no se llama, avanza por tiempo estimado.
+ * Sin barras de carga: solo reacción ⏰ mientras trabaja.
+ * workFn(setProgress, isCancelled) se mantiene por compatibilidad.
  */
 async function withProgress(sock, jid, msg, label, workFn, estimatedMs = 5000) {
-  const start = Date.now()
-  const initial = `${label}\n\n[${makeBar(0)}] 0%\n\n_Responde a este mensaje con /cancel para cancelar_`
-  let sent
-  try {
-    sent = await sock.sendMessage(jid, { text: initial }, { quoted: msg })
-  } catch (_) {
-    return workFn(() => {}, () => false)
-  }
-
+  try { await react(sock, msg, '⏰') } catch (_) {}
   const user = senderJid(msg)
-  const jobIds = [sent?.key?.id, msg?.key?.id].filter(Boolean)
-  const job = registerJob(jobIds, { user, jid, label })
-
-  let pct = 0
-  let stopped = false
-  const tickMs = 450
-  let lastEdit = 0
-
+  const jobIds = [msg?.key?.id].filter(Boolean)
+  const job = registerJob(jobIds, { user, jid, label: label || '' })
   const isCancelled = () => !!(job && job.cancelled)
-
-  const pushEdit = async (p, force = false) => {
-    if (stopped) return
-    const now = Date.now()
-    if (!force && now - lastEdit < 320) return
-    lastEdit = now
-    const text = `${label}\n\n[${makeBar(p)}] ${p}%\n\n_Responde con /cancel para cancelar_`
-    try {
-      await sock.sendMessage(jid, { text, edit: sent.key })
-    } catch (_) {}
-  }
-
-  const setProgress = (p) => {
+  const setProgress = () => {
     if (isCancelled()) throw new CancelError()
-    const n = Math.max(0, Math.min(99, Math.round(p)))
-    if (n > pct) {
-      pct = n
-      pushEdit(pct)
-    }
   }
-
-  const interval = setInterval(async () => {
-    if (stopped) return
-    if (isCancelled()) return
-    const elapsed = Date.now() - start
-    const timePct = Math.min(90, Math.floor((elapsed / estimatedMs) * 90))
-    if (timePct > pct) {
-      pct = timePct
-      await pushEdit(pct)
-    }
-  }, tickMs)
-
   try {
-    // workFn(setProgress, isCancelled)
+    beginProcess(user)
+    setChatBusy(jid, user)
     const result = await workFn(setProgress, isCancelled)
     if (isCancelled()) throw new CancelError()
-    stopped = true
-    clearInterval(interval)
     unregisterJob(jobIds)
-
-    const finish = async () => {
-      const steps = [Math.min(98, pct + 6), 100]
-      for (const p of steps) {
-        try {
-          await sock.sendMessage(jid, {
-            text: `${label}\n\n[${makeBar(p)}] ${p}%${p === 100 ? ' ✅' : ''}`,
-            edit: sent.key
-          })
-        } catch (_) {}
-        if (p < 100) await new Promise(r => setTimeout(r, 160))
-      }
-    }
-    await finish()
+    endProcess(user)
+    clearChatBusy(jid)
+    // Siguiente en cola del chat (modo 3+)
+    try { process.nextTick(() => drainChatQueue(sock, jid)) } catch (_) {}
     return result
   } catch (e) {
-    stopped = true
-    clearInterval(interval)
     unregisterJob(jobIds)
+    endProcess(user)
+    clearChatBusy(jid)
+    try { process.nextTick(() => drainChatQueue(sock, jid)) } catch (_) {}
     const cancelled = e?.cancelled || e?.name === 'CancelError' || isCancelled()
-    try {
-      if (cancelled) {
-        await sock.sendMessage(jid, {
-          text: `${label}\n\n🛑 *Cancelado*`,
-          edit: sent.key
-        })
-      } else {
-        const why = (e && e.message) ? String(e.message).slice(0, 220) : 'Error al procesar'
-        await sock.sendMessage(jid, {
-          text: `${label}\n\n❌ ${why}`,
-          edit: sent.key
-        })
-      }
-    } catch (_) {}
-    if (cancelled) return null
+    if (cancelled) {
+      try { await react(sock, msg, '🛑') } catch (_) {}
+      return null
+    }
     throw e
+  }
+}
+
+/** Procesa el siguiente comando encolado del chat (solo modo sequential). */
+async function drainChatQueue(sock, jid) {
+  if (!jid || isChatBusy(jid)) return
+  const next = shiftChatJob(jid)
+  if (!next || !next.msg) return
+  try {
+    // Re-inyecta el mensaje al pipeline: reacciona ⏰ y deja que el handler lo procese
+    // vía simulación simple: emitir como si acabara de llegar
+    const fake = { messages: [next.msg], type: 'notify' }
+    sock.ev.emit('messages.upsert', fake)
+  } catch (e) {
+    console.error('[queue] drain error:', e?.message || e)
   }
 }
 
 // ================== MENÚ (reestructurado) ==================
 function buildAdminMenu() {
   const cd = config.getCooldownConfig()
-  const ownerCd = global.__tavikOwnerCooldown ? 'ON (prueba)' : 'OFF'
+  const ownerCd = global.__tavikOwnerCooldown ? 'ON' : 'OFF'
   return `*${config.botDisplayName}* · *ADMIN*
 _Solo el dueño_
 
 ━━ CONTROL ━━
-▸ */cooldown* 1|2|3|4
-▸ */cbsticker* <seg>  ·  */cdmsj* <seg>
-▸ */ownercd* on|off  ·  prueba de esperas: *${ownerCd}*
-▸ */bot* on|off  ·  */grupos*
-▸ */privado* on|off
-▸ */name-bot* <nombre>
-▸ */setphone* <número>
-▸ */codigo*  ·  pedir código de vinculación
+▸ */cooldown* 1|2|3|4 — niveles de espera — ritmo de espera
+▸ */cbsticker* <seg> — espera stickers (modo 4)
+▸ */cdmsj* <seg> — espera mensajes (modo 4)
+▸ */ownercd* on|off — probar esperas: *${ownerCd}*
+▸ */bot* on|off — activar bot en grupo
+▸ */grupos* — listar grupos
+▸ */privado* on|off — comandos en DM
+▸ */name-bot* <nombre> — nombre visible
+▸ */setphone* <número> — cambiar número bot
+▸ */codigo* — pedir código de vinculación
 
 ━━ STICKERS ━━
-▸ */s-duracion* <s>  ·  actual *${config.STICKER_DURATION}s*
-▸ */limite* on|off
-▸ */stname* Nombre | Autor
-▸ */setaviso* <jid>
+▸ */s-duracion* <s> — duración: *${config.STICKER_DURATION}s*
+▸ */limite* on|off — límite de stickers
+▸ */stname* Nombre | Autor — pack de stickers
+▸ */setaviso* <jid> — aviso online/offline
 
 ━━ MOD ━━
-▸ */mod*  ·  */filtro*  ·  */spam*  ·  */banear*
-▸ */estado*
+▸ */mod* — estado moderación
+▸ */filtro* · */spam* · */banear* — filtros
+▸ */estado* — resumen
 
 ━━ DEV / VIP ━━
 ▸ */m-list* */m-set* */m-reset* */m-dump*
@@ -1815,12 +1810,8 @@ _Solo el dueño_
 ▸ */say* */hidetag* */calc* */owner*
 
 ──────────────
-Nombre: *${config.botDisplayName}*
-Cooldown: *${cd.label}*
-Duración stickers: *${config.STICKER_DURATION}s*
-Límite stk: *${config.LIMIT_ENABLED ? 'ON' : 'OFF'}*
-Privado DM: *${config.PRIVATE_COMMANDS ? 'ON' : 'OFF'}*
-Teléfono bot: *${config.PHONE_NUMBER || '—'}*`
+Cooldown: *${cd.label}* · Stickers: *${config.STICKER_DURATION}s*
+Tel: *${config.PHONE_NUMBER || '—'}* · Límite: *${config.LIMIT_ENABLED ? 'ON' : 'OFF'}*`
 }
 
 function buildStatusMenu(jid) {
@@ -1837,13 +1828,13 @@ function buildStatusMenu(jid) {
   } catch (_) {}
   return `📊 *Estado del bot*
 
-▸ Cooldown: *${cd.label}*
-▸ Stickers: *${config.STICKER_DURATION}s*
-▸ Límite: *${config.LIMIT_ENABLED ? 'ON' : 'OFF'}*
-▸ Privado: *${config.PRIVATE_COMMANDS ? 'ON' : 'OFF'}*
-▸ Filtro: *${filtro}* · Spam: *${spam}* · Ban: *${banear}*
-▸ Grupo bot: *${jid.endsWith('@g.us') ? (config.enabledGroups.has(jid) ? 'ON' : 'OFF') : 'DM'}*
-▸ Owner-CD prueba: *${global.__tavikOwnerCooldown ? 'ON' : 'OFF'}*`
+▸ Cooldown — *${cd.label}*
+▸ Stickers — *${config.STICKER_DURATION}s*
+▸ Límite — *${config.LIMIT_ENABLED ? 'ON' : 'OFF'}*
+▸ Privado — *${config.PRIVATE_COMMANDS ? 'ON' : 'OFF'}*
+▸ Filtro — *${filtro}* · Spam — *${spam}* · Ban — *${banear}*
+▸ Grupo bot — *${jid.endsWith('@g.us') ? (config.enabledGroups.has(jid) ? 'ON' : 'OFF') : 'DM'}*
+▸ Owner-CD — *${global.__tavikOwnerCooldown ? 'ON' : 'OFF'}*`
 }
 
 
@@ -2197,17 +2188,25 @@ async function startBot() {
       // Comandos de moderación
       if (await handleModerationCommands(cmd, msg, sock, jid, args)) return
 
-      // Cooldown: owner exento salvo /ownercd on
+      // Cooldown: owner exento salvo /ownercd on. Sin texto: solo ⏰ y no ejecuta.
       const isStickerCmd = ['/s', '/sticker', '/stk', '/st', '/vrit', '/s-a', '/sa', '/s-audio', '/stickeraudio', '/steal', '/robar', '/stimg', '/stmp4', '/st2mp4', '/toimg', '/cut'].includes(cmd)
       const forceOwnerCd = Boolean(global.__tavikOwnerCooldown)
       if (cmd.startsWith('/') && (!ownerHere || forceOwnerCd)) {
-        // En modo prueba del dueño forzamos el mismo ritmo que un usuario (modo actual)
-        const cd = checkCooldown(user, isStickerCmd ? 'sticker' : 'msg')
+        const cdType = isStickerCmd ? 'sticker' : 'msg'
+        const cd = checkCooldown(user, cdType)
         if (!cd.ok) {
-          await sock.sendMessage(jid, {
-            text: config.t('cooldown_wait', { left: cd.left, tipo: cd.tipo }) +
-              (forceOwnerCd && ownerHere ? '\n_(ownercd ON: te aplican las mismas esperas)_' : '')
-          }, { quoted: msg })
+          try { await react(sock, msg, '⏰') } catch (_) {}
+          return
+        }
+        // Marcar YA al aceptar el comando (así el tiempo sí se respeta)
+        markCooldown(user, cdType)
+      }
+
+      // Modo 3+: bot ocupado en este chat → ⏳ y encolar turno
+      if (cmd.startsWith('/') && config.getCooldownConfig().sequential) {
+        if (typeof isChatBusy === 'function' && isChatBusy(jid) && !isCurrentJobUser(jid, user)) {
+          try { await react(sock, msg, '⏳') } catch (_) {}
+          enqueueChatJob(jid, { msg, user, cmd, texto, args, ownerHere })
           return
         }
       }
@@ -2285,15 +2284,15 @@ async function startBot() {
 
       if (cmd === '/creador') {
         await sock.sendMessage(jid, {
-          text: `👑 *Creador del bot*\nPack: ${config.packName}\nAutor pack: ${config.packAuthor || '—'}\n\n*${config.botDisplayName}* · v3.4.1`
+          text: `👑 *Creador del bot*\nPack: ${config.packName}\nAutor pack: ${config.packAuthor || '—'}\n\n*${config.botDisplayName}* · v3.4.2`
         }, { quoted: msg })
         return
       }
 
       if (cmd === '/version' || cmd === '/ver' || cmd === '/changelog') {
         await sock.sendMessage(jid, {
-          text: '📦 *' + config.botDisplayName + ' · v3.4.1*\n\n' +
-            '🔔 *v3.4.1*\n' +
+          text: '📦 *' + config.botDisplayName + ' · v3.4.2*\n\n' +
+            '🔔 *v3.4.2*\n' +
             '• Menús admin/estado/global rediseñados\n' +
             '• /stmp4 más rápido (ffmpeg primero)\n' +
             '• Stickers /s y /s-a más ágiles\n' +
@@ -2330,7 +2329,7 @@ async function startBot() {
           }, { quoted: msg })
           return
         }
-        await react(sock, msg, '⏳')
+        await react(sock, msg, '⏰')
         try {
           const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(phrase)}&langpair=${from}|${to}`
           const res = await fetch(url)
@@ -2435,7 +2434,7 @@ if (cmd === '/cbsticker' || cmd === '/cdsticker' || cmd === '/cdstickers') {
 
       // ---- /steal — robar sticker (incluye audio). Usa pack global por defecto ----
       if (cmd === '/steal' || cmd === '/robar') {
-        await react(sock, msg, '⏳')
+        await react(sock, msg, '⏰')
         try {
           const { target, quotedInner } = resolveQuotedMedia(msg, jid)
           if (!target || !quotedInner?.stickerMessage) {
@@ -2875,7 +2874,7 @@ if (cmd === '/cbsticker' || cmd === '/cdsticker' || cmd === '/cdstickers') {
           return
         }
         try {
-          await withProgress(sock, jid, msg, '⏳ Creando sticker…', async (setProgress, isCancelled) => {
+          await withProgress(sock, jid, msg, 'Creando sticker…', async (setProgress, isCancelled) => {
             setProgress(20)
             const raw = await createWhiteTextSticker(content)
             if (isCancelled()) throw new CancelError()
@@ -2908,7 +2907,7 @@ if (cmd === '/cbsticker' || cmd === '/cdsticker' || cmd === '/cdstickers') {
           return
         }
         try {
-          await withProgress(sock, jid, msg, '⏳ Generando QR…', async (setProgress) => {
+          await withProgress(sock, jid, msg, 'Generando QR…', async (setProgress) => {
             setProgress(15)
             const encoded = encodeURIComponent(content.slice(0, 800))
             const url = `https://api.qrserver.com/v1/create-qr-code/?size=512x512&margin=12&data=${encoded}`
@@ -2941,7 +2940,7 @@ if (cmd === '/cbsticker' || cmd === '/cdsticker' || cmd === '/cdstickers') {
 
       // ---- /revelar — abrir imagen/audio de una sola vista ----
       if (cmd === '/revelar' || cmd === '/reveal' || cmd === '/ver') {
-        await react(sock, msg, '⏳')
+        await react(sock, msg, '⏰')
         try {
           const checkViewOnce = (raw) => {
             if (!raw) return false
@@ -3101,7 +3100,7 @@ if (cmd === '/cbsticker' || cmd === '/cdsticker' || cmd === '/cdstickers') {
             return
           }
 
-          await withProgress(sock, jid, msg, '⏳ Creando recorte 1:1…', async (setProgress) => {
+          await withProgress(sock, jid, msg, 'Creando recorte 1:1…', async (setProgress) => {
             setProgress(20)
             const buffer = await downloadMediaSafe(sock, target, quotedInner)
             setProgress(50)
@@ -3128,7 +3127,7 @@ if (cmd === '/cbsticker' || cmd === '/cdsticker' || cmd === '/cdstickers') {
 
       // ---- /stimg ----
       if (cmd === '/stimg' || cmd === '/toimg' || cmd === '/st2img') {
-        await react(sock, msg, '⏳')
+        await react(sock, msg, '⏰')
         try {
           let { target, quotedInner } = resolveQuotedMedia(msg, jid)
           if (!target || !quotedInner?.stickerMessage) {
@@ -3372,7 +3371,7 @@ if (cmd === '/cbsticker' || cmd === '/cdsticker' || cmd === '/cdstickers') {
             }
           }
 
-          await withProgress(sock, jid, msg, '⏳ Creando sticker…', async (setProgress, isCancelled) => {
+          await withProgress(sock, jid, msg, 'Creando sticker…', async (setProgress, isCancelled) => {
             let buffer, isAnimated = false
             setProgress(8)
             if (urlMatch) {
@@ -3632,7 +3631,7 @@ if (cmd === '/cbsticker' || cmd === '/cdsticker' || cmd === '/cdstickers') {
       // ---- /vdmp3  video → mp3 ----
       if (cmd === '/vdmp3' || cmd === '/tomp3' || cmd === '/mp3') {
         try {
-          await withProgress(sock, jid, msg, '⏳ Extrayendo audio…', async (setProgress) => {
+          await withProgress(sock, jid, msg, 'Extrayendo audio…', async (setProgress) => {
             setProgress(10)
             let { target, quotedInner } = extractMediaTarget(msg)
             if (!target || !quotedInner) {
@@ -3779,7 +3778,7 @@ if (cmd === '/cbsticker' || cmd === '/cdsticker' || cmd === '/cdstickers') {
           return
         }
         try {
-          await withProgress(sock, jid, msg, '⏳ Generando audio…', async (setProgress, isCancelled) => {
+          await withProgress(sock, jid, msg, 'Generando audio…', async (setProgress, isCancelled) => {
             setProgress(30)
             const tts = await textToSpeech(content, 'es')
             if (isCancelled()) throw new CancelError()
@@ -3812,7 +3811,7 @@ if (cmd === '/cbsticker' || cmd === '/cdsticker' || cmd === '/cdstickers') {
           return
         }
         try {
-          await withProgress(sock, jid, msg, '⏳ Consultando clima…', async (setProgress) => {
+          await withProgress(sock, jid, msg, 'Consultando clima…', async (setProgress) => {
             setProgress(40)
             const text = await getWeather(city)
             setProgress(90)
