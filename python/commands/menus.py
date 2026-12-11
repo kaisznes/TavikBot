@@ -291,7 +291,7 @@ Elige una categoría:
 {_cmd('*/estado*')}
 {_sub('Estado del bot')}
 
-v3.4.0
+v3.4.1
 Ayuda: */ayuda <comando>*"""
 
     if kind == "category":
@@ -308,59 +308,155 @@ Ayuda: */ayuda <comando>*"""
     if kind == "global":
         return f"""*{name_b}*
 {_bold('LISTA GLOBAL')}
-
-Más de 80 comandos organizados
-por categorías.
+Todos los comandos (sin admin)
 
 {_h('STICKERS')}
-{_cmd('*/s* · */stk* · */st*')}  → sticker
-{_cmd('*/s recortar*')}  → sticker 1:1
-{_cmd('*/s-a* · */sa*')}  → sticker + audio
-{_cmd('*/steal* · */robar*')}  → robar sticker
-{_cmd('*/vrit* · */texto*')}  → texto
-{_cmd('*/qr* <texto>')}  → QR
-{_cmd('*/cut*')}  → recorte 1:1
-{_cmd('*/stimg*')}  → sticker → PNG
-{_cmd('*/stmp4*')}  → sticker → MP4
+{_cmd('*/s* · */stk* · */st*')}
+{_sub('Imagen o video → sticker')}
+{_cmd('*/s recortar*')}
+{_sub('Sticker forzado 1:1')}
+{_cmd('*/s-a* · */sa*')}
+{_sub('Sticker animado con audio')}
+{_cmd('*/steal* · */robar*')}
+{_sub('Roba sticker (pack del bot)')}
+{_cmd('*/vrit* · */texto* <texto>')}
+{_sub('Sticker de texto')}
+{_cmd('*/qr* <texto>')}
+{_sub('Código QR como sticker')}
+{_cmd('*/cut*')}
+{_sub('Recorte cuadrado 1:1')}
+{_cmd('*/stimg* · */toimg*')}
+{_sub('Sticker → imagen PNG')}
+{_cmd('*/stmp4* · */st2mp4*')}
+{_sub('Sticker → video MP4')}
 
 {_h('DESCARGAS')}
-{_cmd('*/tk* <link>')}  → TikTok
-{_cmd('*/ig* <link>')}  → Instagram
-{_cmd('*/fb* <link>')}  → Facebook
-{_cmd('*/yt* <link>')}  → YouTube
-{_cmd('*/x* · */tw* <link>')}  → X/Twitter
-{_cmd('*/pin* <link>')}  → Pinterest
-{_cmd('*/dl* <link>')}  → genérico
-{_cmd('*/vdmp3* · */mp3*')}  → MP3
-{_cmd('*/tts* <texto>')}  → voz
-{_cmd('*/revelar* · */ver*')}  → una sola vista
+{_cmd('*/tk* <link>')}
+{_sub('TikTok')}
+{_cmd('*/ig* <link>')}
+{_sub('Instagram')}
+{_cmd('*/fb* <link>')}
+{_sub('Facebook')}
+{_cmd('*/yt* <link>')}
+{_sub('YouTube')}
+{_cmd('*/x* · */tw* <link>')}
+{_sub('X / Twitter')}
+{_cmd('*/pin* <link>')}
+{_sub('Pinterest')}
+{_cmd('*/dl* <link>')}
+{_sub('Descarga genérica')}
+{_cmd('*/vdmp3* · */mp3*')}
+{_sub('Video → MP3')}
+{_cmd('*/tts* <texto>')}
+{_sub('Texto a voz')}
+{_cmd('*/revelar* · */ver*')}
+{_sub('Revelar una sola vista')}
 
 {_h('HERRAMIENTAS')}
-{_cmd('*/traducir* · */tr*')}
-{_cmd('*/clima* · */weather*')}
+{_cmd('*/traducir* · */tr* <de> <a> <texto>')}
+{_sub('Traducir idiomas')}
+{_cmd('*/clima* · */weather* <ciudad>')}
+{_sub('Clima actual')}
 {_cmd('*/cancel* · */cancelar*')}
+{_sub('Cancelar operación')}
 {_cmd('*/ayuda* <comando>')}
+{_sub('Guía de un comando')}
 {_cmd('*/creador*')}
+{_sub('Info del dueño')}
 {_cmd('*/version* · */ver*')}
-{_cmd('*/menu* · */menug*')}
+{_sub('Versión y novedades')}
+{_cmd('*/menu*')}
+{_sub('Menú por categorías')}
+{_cmd('*/menu-global* · */menug*')}
+{_sub('Esta lista completa')}
 {_cmd('*/estado* · */status*')}
+{_sub('Estado del bot')}
 
 {_h('VÍNCULOS')}
-{_cmd('*/novios* · */casarse* · */aceptar*')}
-{_cmd('*/rechazar* · */romper* · */pareja*')}
+{_cmd('*/novios* @user')}
+{_sub('Pareja al instante')}
+{_cmd('*/casarse* @user')}
+{_sub('Propuesta de matrimonio')}
+{_cmd('*/aceptar*')}
+{_sub('Aceptar propuesta')}
+{_cmd('*/rechazar*')}
+{_sub('Rechazar propuesta')}
+{_cmd('*/romper* [@user]')}
+{_sub('Terminar relación')}
+{_cmd('*/pareja*')}
+{_sub('Ver pareja actual')}
 
-{_h('DIVERSION')}
-Acciones · Medidores · Juegos
-(usa */diversion* para ver todos)
+{_h('DIVERSION — ACCIONES')}
+{_cmd('*/suerte*')} · {_cmd('*/beso*')} · {_cmd('*/golpe*')}
+{_cmd('*/abrazo*')} · {_cmd('*/matar*')} · {_cmd('*/bailar*')}
+{_cmd('*/patada*')} · {_cmd('*/cachetada*')} · {_cmd('*/nalgada*')}
+{_cmd('*/acariciar*')} · {_cmd('*/mordida*')} · {_cmd('*/mirada*')}
+{_cmd('*/grito*')} · {_cmd('*/bañate*')} · {_cmd('*/duerme*')}
+{_cmd('*/estudia*')} · {_cmd('*/come*')} · {_cmd('*/corre*')}
+{_cmd('*/salta*')} · {_cmd('*/llora*')} · {_cmd('*/rie*')}
+{_cmd('*/saluda*')} · {_cmd('*/despide*')} · {_cmd('*/abofetea*')}
+{_cmd('*/empuja*')} · {_cmd('*/apunta*')}
+
+{_h('DIVERSION — MEDIDORES')}
+{_cmd('*/gay*')} · {_cmd('*/simp*')} · {_cmd('*/amor*')}
+{_cmd('*/inteligencia*')} · {_cmd('*/pendejo*')} · {_cmd('*/cringe*')}
+{_cmd('*/based*')} · {_cmd('*/frio*')} · {_cmd('*/calor*')}
+{_cmd('*/iq*')} · {_cmd('*/rico*')} · {_cmd('*/pobre*')}
+{_cmd('*/feo*')} · {_cmd('*/bonito*')} · {_cmd('*/alto*')}
+{_cmd('*/bajo*')} · {_cmd('*/tonto*')} · {_cmd('*/crack*')}
+{_cmd('*/virgen*')} · {_cmd('*/ligon*')}
+
+{_h('DIVERSION — JUEGOS')}
+{_cmd('*/8ball* <pregunta>')}
+{_sub('Bola 8 mágica')}
+{_cmd('*/ship* @u1 @u2')}
+{_sub('Compatibilidad')}
+{_cmd('*/dado*')}
+{_sub('Tirar dado 1-6')}
+{_cmd('*/moneda*')}
+{_sub('Cara o cruz')}
+{_cmd('*/elegir* a | b | c')}
+{_sub('Elegir opción')}
+{_cmd('*/proyectarse*')}
+{_sub('Proyectarse')}
+{_cmd('*/insultar*')}
+{_sub('Insulto random')}
+{_cmd('*/piropear*')}
+{_sub('Piropear')}
+{_cmd('*/verdad*')}
+{_sub('Verdad')}
+{_cmd('*/reto*')}
+{_sub('Reto')}
 
 {_h('COMUNIDAD')}
-{_cmd('*/grupo* · */link* · */admins*')}
-{_cmd('*/todos* · */abrir* · */cerrar*')}
-{_cmd('*/kick* · */limpiar*')}
+{_cmd('*/grupo*')}
+{_sub('Info del grupo')}
+{_cmd('*/link*')}
+{_sub('Enlace de invitación')}
+{_cmd('*/admins*')}
+{_sub('Lista de admins')}
+{_cmd('*/todos* <texto>')}
+{_sub('Mencionar a todos')}
+{_cmd('*/abrir* · */cerrar*')}
+{_sub('Abrir o cerrar grupo')}
+{_cmd('*/kick* @user')}
+{_sub('Expulsar miembro')}
+{_cmd('*/limpiar* [n]')}
+{_sub('Borrar mensajes del bot')}
 
 {_h('SEGURIDAD')}
-{_cmd('*/mod* · */filtro* · */spam* · */banear*')}
+{_cmd('*/mod*')}
+{_sub('Estado de moderación')}
+{_cmd('*/filtro* on|off')}
+{_sub('Filtro de groserías')}
+{_cmd('*/spam* on|off')}
+{_sub('Anti-spam')}
+{_cmd('*/banear* on|off')}
+{_sub('Expulsión por spam')}
+{_cmd('*/estado*')}
+{_sub('Resumen del bot')}
 
-v3.4.0 · */ayuda <comando>*"""
+v3.4.1 · */ayuda <comando>*
+(comandos de admin: */menu-admin*)"""
 
     return "Usa */menu*."
