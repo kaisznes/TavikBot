@@ -1,5 +1,20 @@
 # Changelog
 
+## v3.4.0 (menús, descargas, terminal, steal, owner-cd)
+
+- Menús rediseñados: más limpios y legibles en WhatsApp (sin cajas pesadas que se rompen).
+- Categorías nuevas/renombradas: **Stickers** y **Descargas** separadas de “creación”.
+- Comando `/vd` deprecado. Descargas por plataforma:
+  - `/tk` TikTok · `/ig` Instagram · `/fb` Facebook
+  - `/yt` YouTube · `/x` `/tw` X/Twitter · `/pin` Pinterest
+  - `/dl` genérico (cualquier enlace soportado por yt-dlp)
+- `/steal` / `/robar`: ya no exige nombre; usa el pack global del bot (`/stname` / pack actual).
+- `/s recortar` (o `crop` / `cuadrado`): fuerza recorte 1:1 antes de crear el sticker. `/cut` sigue aparte.
+- `/ownercd on|off`: el dueño puede activar cooldowns sobre sí mismo para probar tiempos reales de usuarios.
+- Terminal: pantalla limpia al conectar (“CONECTADO A WHATSAPP”); al pedir número se ofrece 1) código o 2) QR.
+- Stickers: menos pasadas ffmpeg y timeouts más cortos para reducir esperas de varios minutos.
+- Versión del paquete y textos visibles actualizados a **3.4.0**.
+
 ## v3.3.2 (menús + /stimg)
 
 - Menús rediseñados con marco de caja (`┏ ┓ ┗ ┛ ┃`) y prefijo `>` en comandos (estilo grisáceo legible en WhatsApp).
