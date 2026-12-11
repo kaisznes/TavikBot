@@ -1,11 +1,11 @@
 'use strict'
 
 /**
- * TAVIK Bot — v3.4.2
+ * TAVIK Bot — v3.4.3
  * Modular: stickers, juegos, relaciones, grupos, moderación, cooldown, ayuda, VIP, developer
  * Menú reestructurado: /menu (categorías) + /menu-global · /menuglobal
  * Categorías: /stickers · /descargas · /herramientas · /vinculos · /diversion · /comunidad · /seguridad
- * v3.4.2: menús limpios, descargas por plataforma, steal auto-pack, QR pairing, optimizaciones
+ * v3.4.3: menús limpios, descargas por plataforma, steal auto-pack, QR pairing, optimizaciones
  */
 
 const http = require('http')
@@ -75,6 +75,42 @@ const colors = {
 
 function colorText(text, color) {
   return `${colors[color] || colors.reset}${text}${colors.reset}`
+}
+
+
+
+/** Imprime QR visual en terminal (no el string crudo de Baileys). */
+function printQrTerminal(qrString) {
+  try {
+    const qrcode = require('qrcode-terminal')
+    console.log('')
+    console.log(colorText('========================================', 'green'))
+    console.log(colorText('  ESCANEA ESTE CODIGO QR', 'green'))
+    console.log(colorText('========================================', 'green'))
+    console.log('WhatsApp → Dispositivos vinculados → Vincular dispositivo')
+    console.log('')
+    qrcode.generate(String(qrString), { small: true })
+    console.log('')
+    return true
+  } catch (e) {
+    console.log(colorText('Instala el generador de QR: npm install qrcode-terminal', 'yellow'))
+    console.log(colorText('Mientras tanto, usa el metodo CODIGO (opcion 1).', 'yellow'))
+    return false
+  }
+}
+
+function printPairingCodeTerminal(code) {
+  const pretty = String(code || '').replace(/(.{4})/g, '$1-').replace(/-$/, '')
+  console.log('')
+  console.log(colorText('========================================', 'green'))
+  console.log(colorText('  CODIGO DE VINCULACION', 'green'))
+  console.log(colorText('========================================', 'green'))
+  console.log(colorText('  ' + (pretty || code), 'green'))
+  console.log(colorText('========================================', 'green'))
+  console.log('WhatsApp → Dispositivos vinculados')
+  console.log('→ Vincular con numero de telefono')
+  console.log('Introduce el codigo de arriba.')
+  console.log('')
 }
 
 
@@ -725,7 +761,7 @@ function crearSticker(buffer, isAnimated = false, onProgress) {
     try {
       fs.writeFileSync(entrada, buffer)
 
-      // v3.4.2: pocas pasadas, primera agresiva (velocidad en Termux).
+      // v3.4.3: pocas pasadas, primera agresiva (velocidad en Termux).
       const passes = isAnimated
         ? [
             { size: 400, q: 28, fps: 8 },
@@ -1090,7 +1126,7 @@ async function stickerToMp4(webpBuffer, audioBuffer) {
   const even = (n) => Math.max(2, n - (n % 2))
 
   try {
-    // === 1) ffmpeg directo (rápido) — prioridad v3.4.2 ===
+    // === 1) ffmpeg directo (rápido) — prioridad v3.4.3 ===
     try {
       // stream_loop + ignore_loop: repite el sticker hasta maxDur (no se queda en 2s)
       const args = [
@@ -1918,6 +1954,7 @@ async function ensurePhoneConfig() {
 async function startBot() {
   if (isStarting) return
   isStarting = true
+  if (global.__tavikPreferQr === undefined) global.__tavikPreferQr = false
 
   const { state, saveCreds } = await useMultiFileAuthState('auth_info')
   const { version } = await fetchLatestBaileysVersion()
@@ -1971,22 +2008,17 @@ async function startBot() {
           console.error('==> PHONE_NUMBER vacío. No se puede pedir código de vinculación.')
           return
         }
+        // Solo codigo numerico si NO se eligio QR
+        if (global.__tavikPreferQr) return
         const code = await sock.requestPairingCode(phone)
-        const pretty = String(code || '').replace(/(.{4})/g, '$1-').replace(/-$/, '')
-
         if (!pairingStopped && !sock.authState.creds.registered) {
-          console.log('')
-          console.log(colorText('========================================', 'green'))
-          console.log(colorText(`  CODIGO DE VINCULACION: ${pretty || code}`, 'green'))
-          console.log(colorText('========================================', 'green'))
-          console.log('WhatsApp → Dispositivos vinculados')
-          console.log('→ Vincular con número de teléfono')
-          console.log('Introduce el código mostrado arriba.')
+          printPairingCodeTerminal(code)
           console.log(colorText(
-            `Renovaciones: ${MAX_PAIRING_ATTEMPTS - pairingAttempts}`,
+            `Intentos restantes: ${MAX_PAIRING_ATTEMPTS - pairingAttempts}`,
             'cyan'
           ))
-          console.log('')
+          // Guardar ultimo codigo por si se quiere mostrar luego
+          global.__tavikLastPairingCode = String(code || '')
         }
       } catch (err) {
         console.log(colorText('Error pidiendo código: ' + (err?.message || err), 'red'))
@@ -2007,10 +2039,15 @@ async function startBot() {
     }, delay)
   }
 
-  // Si no hay sesión registrada, solicitar código de vinculación en breve
+  // Si no hay sesion: solo el metodo elegido
   if (!sock.authState?.creds?.registered) {
-    console.log(colorText('==> Sesión no registrada. Se solicitará código de vinculación...', 'yellow'))
-    schedulePairingCode(2500)
+    global.__tavikQrPrinted = false
+    if (global.__tavikPreferQr) {
+      console.log(colorText('==> Esperando codigo QR (escanear en WhatsApp)...', 'yellow'))
+    } else {
+      console.log(colorText('==> Solicitando codigo de vinculacion...', 'yellow'))
+      schedulePairingCode(2500)
+    }
   }
 
   sock.ev.on('creds.update', saveCreds)
@@ -2039,31 +2076,32 @@ async function startBot() {
   sock.ev.on('connection.update', async (update) => {
     const { connection, lastDisconnect, qr } = update
 
-    // Pedir código de vinculación cuando la sesión aún no está registrada
-    if (qr && !sock.authState?.creds?.registered) {
-      // Modo QR disponible (Baileys emite el string qr)
-      console.log('')
-      console.log(colorText('==> Código QR recibido (modo QR)', 'cyan'))
-      console.log(colorText('Escanea este QR desde WhatsApp → Dispositivos vinculados', 'yellow'))
-      console.log(qr)
-      console.log('')
-      console.log(colorText('(Si preferiste código de emparejamiento, ignora el QR y usa el código numérico)', 'yellow'))
-    }
-    if (
-      (qr || connection === 'connecting') &&
-      !sock.authState?.creds?.registered
-    ) {
-      // Solo auto-código si no estamos forzando solo-QR (flag opcional)
-      if (!global.__tavikPreferQr) {
-        schedulePairingCode(2000)
+    // Vinculacion: SOLO el metodo elegido (QR o codigo), nunca los dos
+    if (!sock.authState?.creds?.registered) {
+      if (qr && global.__tavikPreferQr) {
+        // Solo QR visual en terminal (nunca el string crudo)
+        if (!global.__tavikQrPrinted) {
+          global.__tavikQrPrinted = true
+          try { process.stdout.write('\x1Bc') } catch (_) {}
+          printQrTerminal(qr)
+        } else {
+          // Nuevo QR (renovacion): reimprimir limpio
+          try { process.stdout.write('\x1Bc') } catch (_) {}
+          printQrTerminal(qr)
+        }
+      } else if ((qr || connection === 'connecting') && !global.__tavikPreferQr) {
+        // Solo codigo numerico
+        schedulePairingCode(1500)
       }
     }
 
     if (connection === 'close') {
       const statusCode = lastDisconnect?.error?.output?.statusCode
-      console.log('')
-      console.log(colorText(`==> Conexión cerrada | código: ${statusCode || 'desconocido'}`, 'yellow'))
       stopPairingCode()
+      // Log corto; no alarmar en desconexiones normales de vinculacion
+      if (statusCode && statusCode !== DisconnectReason.loggedOut && statusCode !== 401) {
+        console.log(colorText(`==> Reconectando... (${statusCode})`, 'yellow'))
+      }
 
       if (wasConnected && config.ANNOUNCE_OFFLINE && config.ANNOUNCE_JID) {
         try {
@@ -2077,23 +2115,21 @@ async function startBot() {
       // 401 / loggedOut = sesión inválida o cerrada en el teléfono.
       // Borrar auth_info y reiniciar para mostrar un código de vinculación nuevo.
       if (statusCode === DisconnectReason.loggedOut || statusCode === 401) {
-        console.log(colorText('==> Sesión no autenticada (401). Limpiando auth_info...', 'yellow'))
+        // Sesion cerrada: preparar vinculacion nueva (mensaje corto, sin stack feo)
         try {
           const authDir = path.join(__dirname, 'auth_info')
           if (fs.existsSync(authDir)) {
             fs.rmSync(authDir, { recursive: true, force: true })
-            console.log(colorText('==> Carpeta auth_info eliminada.', 'cyan'))
           }
-        } catch (e) {
-          console.log(colorText('==> No se pudo borrar auth_info: ' + (e.message || e), 'red'))
-        }
+        } catch (_) {}
         pairingAttempts = 0
+        global.__tavikQrPrinted = false
         if (!reconnectTimer) {
-          console.log(colorText('==> Reiniciando para generar código de vinculación...', 'cyan'))
+          console.log(colorText('==> Sesion cerrada. Preparando vinculacion...', 'cyan'))
           reconnectTimer = setTimeout(() => {
             reconnectTimer = null
             startBot()
-          }, 2500)
+          }, 2000)
         }
         return
       }
@@ -2123,7 +2159,7 @@ async function startBot() {
       console.log(colorText('  ==> CONECTADO A WHATSAPP', 'green'))
       console.log(colorText('========================================', 'green'))
       console.log(colorText(`  Nombre visible: ${config.botDisplayName}`, 'cyan'))
-      console.log(colorText(`  Versión: 3.4.1`, 'cyan'))
+      console.log(colorText(`  Versión: 3.4.3`, 'cyan'))
       console.log(colorText('  Estado: listo', 'cyan'))
       console.log('')
       if (config.ANNOUNCE_ONLINE && config.ANNOUNCE_JID) {
@@ -2284,15 +2320,15 @@ async function startBot() {
 
       if (cmd === '/creador') {
         await sock.sendMessage(jid, {
-          text: `👑 *Creador del bot*\nPack: ${config.packName}\nAutor pack: ${config.packAuthor || '—'}\n\n*${config.botDisplayName}* · v3.4.2`
+          text: `👑 *Creador del bot*\nPack: ${config.packName}\nAutor pack: ${config.packAuthor || '—'}\n\n*${config.botDisplayName}* · v3.4.3`
         }, { quoted: msg })
         return
       }
 
       if (cmd === '/version' || cmd === '/ver' || cmd === '/changelog') {
         await sock.sendMessage(jid, {
-          text: '📦 *' + config.botDisplayName + ' · v3.4.2*\n\n' +
-            '🔔 *v3.4.2*\n' +
+          text: '📦 *' + config.botDisplayName + ' · v3.4.3*\n\n' +
+            '🔔 *v3.4.3*\n' +
             '• Menús admin/estado/global rediseñados\n' +
             '• /stmp4 más rápido (ffmpeg primero)\n' +
             '• Stickers /s y /s-a más ágiles\n' +
@@ -2644,22 +2680,23 @@ if (cmd === '/cbsticker' || cmd === '/cdsticker' || cmd === '/cdstickers') {
         config.saveSettings()
         pendingPhoneAction = null
         await sock.sendMessage(jid, {
-          text: '✅ *Aceptado*\nNúmero: *' + act.phone + '*\nMétodo: *' + (preferQr ? 'QR' : 'código') + '*\n\n' +
-            'Se limpiará la sesión y el bot se reiniciará.\n' +
-            'Mira la *terminal de Termux* para el código o QR.\n' +
-            'WhatsApp → Dispositivos vinculados → vincular.'
+          text: '✅ *Vinculación aceptada*\n' +
+            'Número: *' + act.phone + '*\n' +
+            'Método: *' + (preferQr ? 'QR en Termux' : 'código en Termux') + '*\n\n' +
+            'El bot se reiniciará ahora.\n' +
+            'Abre *Termux* y espera el ' + (preferQr ? 'QR' : 'código') + '.\n' +
+            'Luego: WhatsApp → Dispositivos vinculados → vincular.\n\n' +
+            '_El código/QR solo puede mostrarse en la terminal porque el bot aún no está conectado._'
         }, { quoted: msg })
-        // Borrar auth y salir para que start.sh / proceso reinicie pairing
         setTimeout(() => {
           try {
             const authDir = path.join(__dirname, 'auth_info')
             if (fs.existsSync(authDir)) fs.rmSync(authDir, { recursive: true, force: true })
-          } catch (e) {
-            console.error('No se pudo borrar auth_info:', e.message)
-          }
-          console.log(colorText('==> Reinicio por cambio/pedido de vinculación desde chat', 'yellow'))
+          } catch (_) {}
+          try { process.stdout.write('\x1Bc') } catch (_) {}
+          console.log(colorText('==> Reiniciando para vinculacion...', 'cyan'))
           process.exit(0)
-        }, 1500)
+        }, 1200)
         return
       }
 
