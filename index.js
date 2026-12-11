@@ -1,10 +1,11 @@
 'use strict'
 
 /**
- * TAVIK Bot — v3.3.1
+ * TAVIK Bot — v3.4.0
  * Modular: stickers, juegos, relaciones, grupos, moderación, cooldown, ayuda, VIP, developer
  * Menú reestructurado: /menu (categorías) + /menu-global · /menuglobal
- * Categorías: /creacion · /herramientas · /vinculos · /diversion · /comunidad · /seguridad
+ * Categorías: /stickers · /descargas · /herramientas · /vinculos · /diversion · /comunidad · /seguridad
+ * v3.4.0: menús limpios, descargas por plataforma, steal auto-pack, QR pairing, optimizaciones
  */
 
 const http = require('http')
@@ -687,17 +688,16 @@ function crearSticker(buffer, isAnimated = false, onProgress) {
     try {
       fs.writeFileSync(entrada, buffer)
 
-      // Menos pasadas, más agresivas: evita quedarse colgado en 90 % por 7 llamadas a ffmpeg.
+      // Pasadas reducidas para velocidad en Termux (v3.4.0).
+      // Primera pasada agresiva; solo más si supera ~950 KB.
       const passes = isAnimated
         ? [
-            { size: 512, q: 40, fps: 10 },
-            { size: 480, q: 28, fps: 8 },
+            { size: 480, q: 32, fps: 9 },
             { size: 400, q: 22, fps: 7 },
             { size: 320, q: 16, fps: 6 }
           ]
         : [
-            { size: 512, q: 70 },
-            { size: 480, q: 50 },
+            { size: 512, q: 55 },
             { size: 400, q: 35 },
             { size: 320, q: 22 }
           ]
@@ -745,7 +745,7 @@ function crearSticker(buffer, isAnimated = false, onProgress) {
 
         try {
           // Timeout más generoso en animados para no abortar a medias
-          await runFfmpeg(args, isAnimated ? 55000 : 35000)
+          await runFfmpeg(args, isAnimated ? 40000 : 25000)
           if (!fs.existsSync(salida) || fs.statSync(salida).size < 80) {
             lastError = new Error('WebP vacío')
             continue
@@ -1942,12 +1942,28 @@ async function ensurePhoneConfig() {
   }
 
   if (!phone) {
-    phone = (await askTermux('Número del BOT (WhatsApp del bot): ')).replace(/\D/g, '')
+    try { process.stdout.write('\x1Bc') } catch (_) {}
+    console.log('')
+    console.log(colorText('========================================', 'cyan'))
+    console.log(colorText('  Configuración del número del bot', 'cyan'))
+    console.log(colorText('========================================', 'cyan'))
+    phone = (await askTermux('Número del BOT (código país + número, sin +): ')).replace(/\D/g, '')
     if (!phone || phone.length < 8) {
       console.error('Número de bot inválido.')
       process.exit(1)
     }
     config.PHONE_NUMBER = phone
+    console.log('')
+    console.log('Método de vinculación:')
+    console.log('  1) Código de emparejamiento (recomendado)')
+    console.log('  2) Código QR')
+    const method = (await askTermux('Elige 1 o 2 [1]: ')).trim() || '1'
+    global.__tavikPreferQr = (method === '2')
+    if (global.__tavikPreferQr) {
+      console.log(colorText('==> Se usará QR cuando Baileys lo emita.', 'yellow'))
+    } else {
+      console.log(colorText('==> Se solicitará código de vinculación numérico.', 'yellow'))
+    }
   }
 
   if (!owners.length) {
@@ -2096,11 +2112,23 @@ async function startBot() {
     const { connection, lastDisconnect, qr } = update
 
     // Pedir código de vinculación cuando la sesión aún no está registrada
+    if (qr && !sock.authState?.creds?.registered) {
+      // Modo QR disponible (Baileys emite el string qr)
+      console.log('')
+      console.log(colorText('==> Código QR recibido (modo QR)', 'cyan'))
+      console.log(colorText('Escanea este QR desde WhatsApp → Dispositivos vinculados', 'yellow'))
+      console.log(qr)
+      console.log('')
+      console.log(colorText('(Si preferiste código de emparejamiento, ignora el QR y usa el código numérico)', 'yellow'))
+    }
     if (
       (qr || connection === 'connecting') &&
       !sock.authState?.creds?.registered
     ) {
-      schedulePairingCode(2000)
+      // Solo auto-código si no estamos forzando solo-QR (flag opcional)
+      if (!global.__tavikPreferQr) {
+        schedulePairingCode(2000)
+      }
     }
 
     if (connection === 'close') {
@@ -2161,14 +2189,14 @@ async function startBot() {
       reconnectAttempts = 0
       pairingAttempts = 0
       stopPairingCode()
-      // No limpiar toda la terminal: conservar historial y reimprimir estado estable
+      try { process.stdout.write('\x1Bc') } catch (_) {}
       console.log('')
       console.log(colorText('========================================', 'green'))
-      console.log(colorText('  ==> Conectado a WhatsApp', 'green'))
+      console.log(colorText('  ==> CONECTADO A WHATSAPP', 'green'))
       console.log(colorText('========================================', 'green'))
       console.log(colorText(`  Nombre visible: ${config.botDisplayName}`, 'cyan'))
-      console.log(colorText(`  Versión: 3.3.1`, 'cyan'))
-      console.log(colorText('  Estado: listo · procesos en segundo plano recomendados', 'cyan'))
+      console.log(colorText(`  Versión: 3.4.0`, 'cyan'))
+      console.log(colorText('  Estado: listo', 'cyan'))
       console.log('')
       if (config.ANNOUNCE_ONLINE && config.ANNOUNCE_JID) {
         const msg = wasConnected
@@ -2232,9 +2260,10 @@ async function startBot() {
       // Comandos de moderación
       if (await handleModerationCommands(cmd, msg, sock, jid, args)) return
 
-      // Cooldown comandos normales (no afecta owner en admin tools)
-      const isStickerCmd = ['/s', '/sticker', '/stk', '/st', '/vrit', '/s-a', '/sa', '/s-audio', '/stickeraudio', '/steal', '/robar'].includes(cmd)
-      if (cmd.startsWith('/') && !ownerHere) {
+      // Cooldown comandos normales (owner normalmente exento; /ownercd on lo fuerza)
+      const isStickerCmd = ['/s', '/sticker', '/stk', '/st', '/vrit', '/s-a', '/sa', '/s-audio', '/stickeraudio', '/steal', '/robar', '/stimg', '/stmp4', '/st2mp4', '/toimg'].includes(cmd)
+      const forceOwnerCd = Boolean(global.__tavikOwnerCooldown)
+      if (cmd.startsWith('/') && (!ownerHere || forceOwnerCd)) {
         const cd = checkCooldown(user, isStickerCmd ? 'sticker' : 'msg')
         if (!cd.ok) {
           await sock.sendMessage(jid, {
@@ -2257,7 +2286,11 @@ async function startBot() {
 
       // Categorías nuevas + alias antiguos
       if (cmd === '/creacion' || cmd === '/creación' || cmd === '/stickers' || cmd === '/m-stickers' || cmd === '/m-sticker' || cmd === '/m-media') {
-        await sock.sendMessage(jid, { text: await pythonMenu('category', 'creacion') }, { quoted: msg })
+        await sock.sendMessage(jid, { text: await pythonMenu('category', 'stickers') }, { quoted: msg })
+        return
+      }
+      if (cmd === '/descargas' || cmd === '/downloads' || cmd === '/download' || cmd === '/m-descargas' || cmd === '/m-dl') {
+        await sock.sendMessage(jid, { text: await pythonMenu('category', 'descargas') }, { quoted: msg })
         return
       }
       if (cmd === '/herramientas' || cmd === '/utilidad' || cmd === '/m-utilidad' || cmd === '/m-util' || cmd === '/m-ayuda') {
@@ -2313,27 +2346,24 @@ async function startBot() {
 
       if (cmd === '/creador') {
         await sock.sendMessage(jid, {
-          text: `👑 *Creador del bot*\nPack: ${config.packName}\nAutor pack: ${config.packAuthor || '—'}\n\n*${config.botDisplayName}* · v3.3.2`
+          text: `👑 *Creador del bot*\nPack: ${config.packName}\nAutor pack: ${config.packAuthor || '—'}\n\n*${config.botDisplayName}* · v3.4.0`
         }, { quoted: msg })
         return
       }
 
       if (cmd === '/version' || cmd === '/ver' || cmd === '/changelog') {
         await sock.sendMessage(jid, {
-          text: `📦 *${config.botDisplayName} · v3.3.2*
-
-🔔 *v3.3.2* — 11/12/2026
-• Menús rediseñados con marco fino + prefijo \`>\` (estilo grisáceo, fácil de leer)
-• \`/stimg\` reparado (estáticos y animados) + aliases \`/toimg\` · \`/st2img\`
-• Conversión sticker→PNG más robusta (dwebp, ffmpeg y extracción de frames)
-
-*v3.3.1* — 10/12/2026
-• \`/s\` y \`/s-a\` ya no se quedan en 90 %
-• \`/stmp4\` reparado + aliases
-• \`/steal\` también roba stickers *con audio*
-• Cooldown 3–4 unificado
-
-Usa \`/menu\` o \`/menu-global\` para la lista completa.`
+          text: '📦 *' + config.botDisplayName + ' · v3.4.0*\n\n' +
+            '🔔 *v3.4.0* — 11/12/2026\n' +
+            '• Menús rediseñados (más legibles en WhatsApp)\n' +
+            '• Categorías *Stickers* y *Descargas* separadas\n' +
+            '• Descargas: /tk /ig /fb /yt /x /pin /dl\n' +
+            '• /steal usa el pack global (nombre opcional)\n' +
+            '• /s recortar fuerza recorte 1:1\n' +
+            '• /ownercd on|off — dueño prueba cooldowns\n' +
+            '• Vinculación: código o QR + pantalla limpia\n' +
+            '• Stickers más rápidos (menos pasadas ffmpeg)\n\n' +
+            'Ayuda: */ayuda <comando>* · */menu*'
         }, { quoted: msg })
         return
       }
@@ -2403,7 +2433,27 @@ Usa \`/menu\` o \`/menu-global\` para la lista completa.`
         return
       }
 
-      if (cmd === '/cbsticker' || cmd === '/cdsticker' || cmd === '/cdstickers') {
+      
+      if (cmd === '/ownercd' || cmd === '/owner-cd' || cmd === '/testcd') {
+        if (!isOwner(msg, config.isOwnerNumber)) {
+          await sock.sendMessage(jid, { text: config.t('vip_only') }, { quoted: msg })
+          return
+        }
+        const sub = (args[1] || '').toLowerCase()
+        if (sub === 'on' || sub === '1' || sub === 'si' || sub === 'sí') {
+          global.__tavikOwnerCooldown = true
+          await sock.sendMessage(jid, { text: '🧪 *Owner cooldown ON*\nLos tiempos de espera y procesos pesados también te afectan a ti (para pruebas).' }, { quoted: msg })
+        } else if (sub === 'off' || sub === '0' || sub === 'no') {
+          global.__tavikOwnerCooldown = false
+          await sock.sendMessage(jid, { text: '✅ *Owner cooldown OFF*\nVuelves a estar exento de cooldowns.' }, { quoted: msg })
+        } else {
+          const state = global.__tavikOwnerCooldown ? 'ON' : 'OFF'
+          await sock.sendMessage(jid, { text: `Owner cooldown actual: *${state}*\nUso: /ownercd on | off\nSirve para probar tiempos de stickers y comandos pesados como si fueras un usuario.` }, { quoted: msg })
+        }
+        return
+      }
+
+if (cmd === '/cbsticker' || cmd === '/cdsticker' || cmd === '/cdstickers') {
         if (!ownerHere) return
         const s = parseInt(args[1], 10)
         if (!s || s < 5 || s > 120) {
@@ -2431,7 +2481,7 @@ Usa \`/menu\` o \`/menu-global\` para la lista completa.`
         return
       }
 
-      // ---- /steal — robar sticker (incluye audio) y cambiar nombre del pack ----
+      // ---- /steal — robar sticker (incluye audio). Usa pack global por defecto ----
       if (cmd === '/steal' || cmd === '/robar') {
         await react(sock, msg, '⏳')
         try {
@@ -2439,29 +2489,23 @@ Usa \`/menu\` o \`/menu-global\` para la lista completa.`
           if (!target || !quotedInner?.stickerMessage) {
             await react(sock, msg, '❌')
             await sock.sendMessage(jid, {
-              text: 'Responde a un *sticker* con `/steal <nombre>`\nEj: `/steal Mi Pack` o `/steal Mi Pack | Autor`'
+              text: 'Responde a un *sticker* con `/steal`\n(Opcional: `/steal Nombre` o `/steal Nombre | Autor`)\nSi no pones nombre usa el pack actual del bot.'
             }, { quoted: msg })
             return
           }
 
           const rawName = texto.replace(/^\/(steal|robar)\s*/i, '').trim()
-          if (!rawName) {
-            await react(sock, msg, '❌')
-            await sock.sendMessage(jid, {
-              text: 'Escribe el nombre que quieres ponerle al sticker.\nEj: `/steal Pack épico`'
-            }, { quoted: msg })
-            return
-          }
-
-          let packName = config.packName || 'Tavik'
+          let packName = config.packName || 'TavikBot'
           let packAuthor = config.packAuthor || ''
 
-          if (rawName.includes('|')) {
-            const parts = rawName.split('|').map(p => p.trim())
-            if (parts[0]) packName = parts[0].slice(0, 32)
-            if (parts[1]) packAuthor = parts[1].slice(0, 32)
-          } else {
-            packName = rawName.slice(0, 32)
+          if (rawName) {
+            if (rawName.includes('|')) {
+              const parts = rawName.split('|').map(p => p.trim())
+              if (parts[0]) packName = parts[0].slice(0, 32)
+              if (parts[1]) packAuthor = parts[1].slice(0, 32)
+            } else {
+              packName = rawName.slice(0, 32)
+            }
           }
 
           const buffer = await downloadMediaSafe(sock, target, quotedInner)
@@ -2930,7 +2974,7 @@ Usa \`/menu\` o \`/menu-global\` para la lista completa.`
           if (!target || !quotedInner) {
             await react(sock, msg, '❌')
             await sock.sendMessage(jid, {
-              text: 'Responde a una *imagen, video o audio de una sola vista* con /revelar\n(El bot debe haber recibido ese mensaje; no abras la foto antes de responder.)'
+              text: 'Responde a una *imagen, video o audio de una sola vista* con /revelar\nEl bot intenta revelarla aunque ya la hayas abierto (mejor si responde antes de abrir).'
             }, { quoted: msg })
             return
           }
@@ -3186,12 +3230,65 @@ Usa \`/menu\` o \`/menu-global\` para la lista completa.`
         return
       }
 
-      // ---- /vd ----
+      // ---- Descargas por plataforma (reemplaza /vd) ----
+      const dlPlatforms = {
+        '/tk': { name: 'TikTok', hosts: ['tiktok.com', 'vm.tiktok.com', 'vt.tiktok.com'] },
+        '/ig': { name: 'Instagram', hosts: ['instagram.com', 'instagr.am'] },
+        '/fb': { name: 'Facebook', hosts: ['facebook.com', 'fb.watch', 'fb.com', 'fb.me'] },
+        '/yt': { name: 'YouTube', hosts: ['youtube.com', 'youtu.be', 'youtube-nocookie.com'] },
+        '/x':  { name: 'X/Twitter', hosts: ['x.com', 'twitter.com', 't.co'] },
+        '/tw': { name: 'X/Twitter', hosts: ['x.com', 'twitter.com', 't.co'] },
+        '/pin':{ name: 'Pinterest', hosts: ['pinterest.com', 'pin.it'] },
+        '/dl': { name: 'genérico', hosts: null }
+      }
+      if (dlPlatforms[cmd]) {
+        const plat = dlPlatforms[cmd]
+        const urlMatch = texto.match(/https?:\/\/[^\s]+/i)
+        if (!urlMatch) {
+          await sock.sendMessage(jid, {
+            text: `Uso: *${cmd}* <link>\nDescarga de ${plat.name}.\nTambién: /tk /ig /fb /yt /x /pin /dl`
+          }, { quoted: msg })
+          return
+        }
+        const url = urlMatch[0]
+        if (plat.hosts) {
+          try {
+            const host = new URL(url).hostname.toLowerCase().replace(/^www\./, '')
+            const ok = plat.hosts.some(h => host === h || host.endsWith('.' + h))
+            if (!ok) {
+              await sock.sendMessage(jid, {
+                text: `Este enlace no parece de *${plat.name}*.\nUsa el comando correcto (/tk /ig /fb /yt /x /pin) o */dl* para cualquier plataforma.`
+              }, { quoted: msg })
+              return
+            }
+          } catch (_) {}
+        }
+        try {
+          await withProgress(sock, jid, msg, `Descargando ${plat.name}…`, async (setProgress) => {
+            setProgress(10)
+            const dl = await downloadFromUrl(url)
+            setProgress(75)
+            if (dl.buffer.length > 16 * 1024 * 1024) {
+              throw new Error('Archivo >16MB.')
+            }
+            if (dl.isVideo) {
+              await sock.sendMessage(jid, { video: dl.buffer, caption: config.t('vd_ok') }, { quoted: msg })
+            } else {
+              await sock.sendMessage(jid, { image: dl.buffer, caption: config.t('vd_ok') }, { quoted: msg })
+            }
+            setProgress(100)
+          }, 20000)
+        } catch (e) {
+          await sock.sendMessage(jid, { text: e.message || config.t('vd_fail') }, { quoted: msg })
+        }
+        return
+      }
+      // Compatibilidad: /vd sigue funcionando como /dl
       if (cmd === '/vd') {
         const urlMatch = texto.match(/https?:\/\/[^\s]+/i)
         if (!urlMatch) {
           await sock.sendMessage(jid, {
-            text: 'Uso: /vd <link>\nYouTube, TikTok, X, Instagram, Pinterest…'
+            text: 'El comando */vd* se reemplazó.\nUsa:\n• /tk · /ig · /fb · /yt · /x · /pin\n• o */dl* <link> (genérico)'
           }, { quoted: msg })
           return
         }
@@ -3200,9 +3297,7 @@ Usa \`/menu\` o \`/menu-global\` para la lista completa.`
             setProgress(10)
             const dl = await downloadFromUrl(urlMatch[0])
             setProgress(75)
-            if (dl.buffer.length > 16 * 1024 * 1024) {
-              throw new Error('Archivo >16MB.')
-            }
+            if (dl.buffer.length > 16 * 1024 * 1024) throw new Error('Archivo >16MB.')
             if (dl.isVideo) {
               await sock.sendMessage(jid, { video: dl.buffer, caption: config.t('vd_ok') }, { quoted: msg })
             } else {
@@ -3293,6 +3388,16 @@ Usa \`/menu\` o \`/menu-global\` para la lista completa.`
             }
             if (!buffer || buffer.length < 100) {
               throw new Error('Archivo vacío o no se pudo descargar el medio.')
+            }
+            // Variante /s recortar | /s crop → fuerza cuadrado 1:1 antes de sticker
+            const forceCrop = /\b(recortar|crop|cuadrado|1:1)\b/i.test(texto)
+            if (forceCrop) {
+              setProgress(48)
+              try {
+                buffer = await recortarCuadrado(buffer, isAnimated)
+              } catch (cropErr) {
+                console.warn('[ /s ] crop falló, se continúa sin recortar:', cropErr.message || cropErr)
+              }
             }
             setProgress(55)
             const stickerBuffer = await crearSticker(buffer, isAnimated, setProgress)
@@ -3683,7 +3788,7 @@ Usa \`/menu\` o \`/menu-global\` para la lista completa.`
       if (rawCmd.startsWith('/') && cmd.length > 2) {
         const catalog = [
           'menu', 'menuglobal', 'menu-global', 'menuadmin', 'estado',
-          'creacion', 'herramientas', 'vinculos', 'diversion', 'comunidad', 'seguridad',
+          'stickers', 'creacion', 'descargas', 'herramientas', 'vinculos', 'diversion', 'comunidad', 'seguridad',
           'm-stickers', 'm-utilidad', 'm-relaciones', 'm-juegos', 'm-grupos', 'm-mod',
           's', 'sticker', 'stk', 'st', 'vrit', 'texto', 'qr', 'revelar', 'reveal', 'ver', 'cut', 'stimg', 'toimg', 'st2img', 'stmp4', 'st2mp4', 'stickervideo', 'vd', 'vdmp3', 'tomp3', 'mp3', 's-a', 'sa', 's-audio', 'stickeraudio', 'tts', 'steal', 'robar',
           'novios', 'casarse', 'aceptar', 'rechazar', 'romper', 'pareja',
