@@ -1,5 +1,13 @@
 # Changelog
 
+## v3.3.2 (menús + /stimg)
+
+- Menús rediseñados con marco de caja (`┏ ┓ ┗ ┛ ┃`) y prefijo `>` en comandos (estilo grisáceo legible en WhatsApp).
+- `/stimg` reparado para stickers estáticos y animados: más fallbacks (dwebp → ffmpeg → extracción de frames ANMF).
+- Aliases nuevos: `/toimg` · `/st2img`.
+- Mensajes de error más claros si falta `dwebp`/`ffmpeg` o el sticker no se descarga.
+- Versión del paquete y textos visibles actualizados a **3.3.2**.
+
 ## v3.3.1 (stickers, menús, renombres)
 
 - `/s` y `/s-a` ya no se quedan en 90 %: menos pasadas ffmpeg, progreso real y tiempos estimados más altos.
