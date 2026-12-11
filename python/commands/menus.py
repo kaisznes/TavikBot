@@ -1,12 +1,12 @@
 """Generación de menús de texto; no depende de WhatsApp ni de Baileys."""
 
+
 def _bold(s: str) -> str:
     """Convierte texto a Mathematical Bold (incluye acentos comunes en español)."""
     base = str.maketrans(
         "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789",
         "𝗔𝗕𝗖𝗗𝗘𝗙𝗚𝗛𝗜𝗝𝗞𝗟𝗠𝗡𝗢𝗣𝗤𝗥𝗦𝗧𝗨𝗩𝗪𝗫𝗬𝗭𝗮𝗯𝗰𝗱𝗲𝗳𝗴𝗵𝗶𝗷𝗸𝗹𝗺𝗻𝗼𝗽𝗾𝗿𝘀𝘁𝘂𝘃𝘄𝘅𝘆𝘇𝟬𝟭𝟮𝟯𝟰𝟱𝟲𝟳𝟴𝟵",
     )
-    # Acentos y ñ (aproximación visual limpia)
     accents = {
         "Á": "𝗔", "É": "𝗘", "Í": "𝗜", "Ó": "𝗢", "Ú": "𝗨", "Ñ": "𝗡",
         "á": "𝗮", "é": "𝗲", "í": "𝗶", "ó": "𝗼", "ú": "𝘂", "ñ": "𝗻",
@@ -21,222 +21,243 @@ def _bold(s: str) -> str:
     return "".join(out)
 
 
-CATEGORIES = {
-    "creacion": f"""{_bold("CREACION VISUAL")}
-────────────────────
+def _frame_top(title: str, width: int = 22) -> str:
+    t = _bold(title)
+    pad = max(0, width - len(title) - 2)
+    left = pad // 2
+    right = pad - left
+    return f"┏{'━' * left} {t} {'━' * right}┓"
 
-› */s* · */stk* · */st*
+
+def _frame_mid(text: str = "", width: int = 22) -> str:
+    if not text:
+        return f"┣{'━' * (width + 2)}┫"
+    return f"┃ {text}"
+
+
+def _frame_bot(width: int = 22) -> str:
+    return f"┗{'━' * (width + 2)}┛"
+
+
+def _cmd(line: str) -> str:
+    """Prefijo > para estilo grisáceo en WhatsApp."""
+    return f"> {line}"
+
+
+CATEGORIES = {
+    "creacion": f"""{_frame_top('CREACION VISUAL')}
+{_frame_mid()}
+{_cmd('*/s* · */stk* · */st*')}
   Imagen o video → sticker
   (caption, reply o /s <link>)
 
-› */s-a* · */sa*
+{_cmd('*/s-a* · */sa*')}
   Sticker animado con audio
   (responde a un video)
 
-› */steal* · */robar* <nombre>
+{_cmd('*/steal* · */robar* <nombre>')}
   Roba un sticker (también con audio)
   Ej: /steal Mi Pack | Autor
 
-› */vrit* · */texto* <texto>
+{_cmd('*/vrit* · */texto* <texto>')}
   Sticker de texto (fondo blanco)
 
-› */qr* <texto>
+{_cmd('*/qr* <texto>')}
   Código QR como sticker
 
-› */cut*
+{_cmd('*/cut*')}
   Recorte cuadrado 1:1
 
-› */stimg*
+{_cmd('*/stimg*')}
   Sticker → imagen PNG
 
-› */stmp4* · */st2mp4*
+{_cmd('*/stmp4* · */st2mp4*')}
   Sticker → video MP4
   (con o sin audio)
 
-› */vd* <link>
+{_cmd('*/vd* <link>')}
   Descargar media (YT, TikTok…)
 
-› */vdmp3* · */mp3*
+{_cmd('*/vdmp3* · */mp3*')}
   Video → MP3
 
-› */tts* <texto>
+{_cmd('*/tts* <texto>')}
   Texto a voz
 
-› */revelar* · */ver*
+{_cmd('*/revelar* · */ver*')}
   Revelar “una sola vista”
 
-────────────────────
+{_frame_bot()}
 Detalle: */ayuda s*""",
 
-    "herramientas": f"""{_bold("HERRAMIENTAS")}
-────────────────────
-
-› */traducir* · */tr* <de> <a> <texto>
+    "herramientas": f"""{_frame_top('HERRAMIENTAS')}
+{_frame_mid()}
+{_cmd('*/traducir* · */tr* <de> <a> <texto>')}
   Traducir entre idiomas
 
-› */clima* · */weather* <ciudad>
+{_cmd('*/clima* · */weather* <ciudad>')}
   Clima actual de una ciudad
 
-› */cancel* · */cancelar*
+{_cmd('*/cancel* · */cancelar*')}
   Cancela una operación en curso
 
-› */ayuda* <comando>
+{_cmd('*/ayuda* <comando>')}
   Guía detallada de un comando
 
-› */creador*
+{_cmd('*/creador*')}
   Información del dueño
 
-› */version* · */ver*
+{_cmd('*/version* · */ver*')}
   Versión y novedades
 
-› */menu*
+{_cmd('*/menu*')}
   Menú principal por categorías
 
-› */menu-global* · */menug*
+{_cmd('*/menu-global* · */menug*')}
   Lista completa de comandos
 
-› */estado* · */status*
+{_cmd('*/estado* · */status*')}
   Estado ON/OFF del bot
 
-────────────────────
+{_frame_bot()}
 Idiomas: es · en · pt · fr · it · de · ja · ko · zh""",
 
-    "vinculos": f"""{_bold("VINCULOS")}
-────────────────────
-
-› */novios* @user
+    "vinculos": f"""{_frame_top('VINCULOS')}
+{_frame_mid()}
+{_cmd('*/novios* @user')}
   Pareja al instante
 
-› */casarse* @user
+{_cmd('*/casarse* @user')}
   Propuesta de matrimonio
 
-› */aceptar*
+{_cmd('*/aceptar*')}
   Aceptar propuesta
 
-› */rechazar*
+{_cmd('*/rechazar*')}
   Rechazar propuesta
 
-› */romper* [@user]
+{_cmd('*/romper* [@user]')}
   Terminar relación
 
-› */pareja*
+{_cmd('*/pareja*')}
   Ver pareja actual
 
-────────────────────
+{_frame_bot()}
 Las propuestas expiran en 2 minutos""",
 
-    "diversion": f"""{_bold("DIVERSION")}
-────────────────────
-
+    "diversion": f"""{_frame_top('DIVERSION')}
+{_frame_mid()}
 *Acciones* (menciona a alguien)
 
-› */suerte*     —  Buena suerte
-› */beso*       —  Dar un beso
-› */golpe*      —  Golpear
-› */abrazo*     —  Abrazar
-› */matar*      —  Matar (broma)
-› */bailar*     —  Bailar
-› */patada*     —  Dar patada
-› */cachetada*  —  Cacheteada
-› */nalgada*    —  Nalgada
-› */acariciar*  —  Acariciar
-› */mordida*    —  Morder
-› */mirada*     —  Mirada intensa
-› */grito*      —  Gritar
-› */bañate*     —  Mandar a bañarse
-› */duerme*     —  Mandar a dormir
-› */estudia*    —  Mandar a estudiar
-› */come*       —  Mandar a comer
-› */corre*      —  Hacer correr
-› */salta*      —  Hacer saltar
-› */llora*      —  Hacer llorar
-› */rie*        —  Hacer reír
-› */saluda*     —  Saludar
-› */despide*    —  Despedir
-› */abofetea*   —  Abofetear
-› */empuja*     —  Empujar
-› */apunta*     —  Apuntar
+{_cmd('*/suerte*')}      — Buena suerte
+{_cmd('*/beso*')}        — Dar un beso
+{_cmd('*/golpe*')}       — Golpear
+{_cmd('*/abrazo*')}      — Abrazar
+{_cmd('*/matar*')}       — Matar (broma)
+{_cmd('*/bailar*')}      — Bailar
+{_cmd('*/patada*')}      — Dar patada
+{_cmd('*/cachetada*')}   — Cacheteada
+{_cmd('*/nalgada*')}     — Nalgada
+{_cmd('*/acariciar*')}   — Acariciar
+{_cmd('*/mordida*')}     — Morder
+{_cmd('*/mirada*')}      — Mirada intensa
+{_cmd('*/grito*')}       — Gritar
+{_cmd('*/bañate*')}      — Mandar a bañarse
+{_cmd('*/duerme*')}      — Mandar a dormir
+{_cmd('*/estudia*')}     — Mandar a estudiar
+{_cmd('*/come*')}        — Mandar a comer
+{_cmd('*/corre*')}       — Hacer correr
+{_cmd('*/salta*')}       — Hacer saltar
+{_cmd('*/llora*')}       — Hacer llorar
+{_cmd('*/rie*')}         — Hacer reír
+{_cmd('*/saluda*')}      — Saludar
+{_cmd('*/despide*')}     — Despedir
+{_cmd('*/abofetea*')}    — Abofetear
+{_cmd('*/empuja*')}      — Empujar
+{_cmd('*/apunta*')}      — Apuntar
 
 *Medidores*
 
-› */gay*           —  % gay
-› */simp*          —  % simp
-› */amor*          —  % de amor
-› */inteligencia*  —  Nivel de IQ
-› */pendejo*       —  % pendejo
-› */cringe*        —  Nivel cringe
-› */based*         —  Nivel based
-› */frio*          —  Qué tan frío
-› */calor*         —  Qué tan caliente
-› */iq*            —  IQ estimado
-› */rico*          —  % rico
-› */pobre*         —  % pobre
-› */feo*           —  % feo
-› */bonito*        —  % bonito
-› */alto*          —  Estatura alta
-› */bajo*          —  Estatura baja
-› */tonto*         —  % tonto
-› */crack*         —  Nivel crack
-› */virgen*        —  % virgen
-› */ligon*         —  Nivel ligón
+{_cmd('*/gay*')}            — % gay
+{_cmd('*/simp*')}           — % simp
+{_cmd('*/amor*')}           — % de amor
+{_cmd('*/inteligencia*')}   — Nivel de IQ
+{_cmd('*/pendejo*')}        — % pendejo
+{_cmd('*/cringe*')}         — Nivel cringe
+{_cmd('*/based*')}          — Nivel based
+{_cmd('*/frio*')}           — Qué tan frío
+{_cmd('*/calor*')}          — Qué tan caliente
+{_cmd('*/iq*')}             — IQ estimado
+{_cmd('*/rico*')}           — % rico
+{_cmd('*/pobre*')}          — % pobre
+{_cmd('*/feo*')}            — % feo
+{_cmd('*/bonito*')}         — % bonito
+{_cmd('*/alto*')}           — Estatura alta
+{_cmd('*/bajo*')}           — Estatura baja
+{_cmd('*/tonto*')}          — % tonto
+{_cmd('*/crack*')}          — Nivel crack
+{_cmd('*/virgen*')}         — % virgen
+{_cmd('*/ligon*')}          — Nivel ligón
 
 *Otros*
 
-› */8ball* <pregunta>  —  Bola 8 mágica
-› */ship* @u1 @u2      —  Compatibilidad
-› */dado*              —  Tirar dado 1-6
-› */moneda*            —  Cara o cruz
-› */elegir* a | b | c  —  Elegir opción
-› */proyectarse*       —  Proyectarse
-› */insultar*          —  Insulto random
-› */piropear*          —  Piropear
-› */verdad*            —  Verdad
-› */reto*              —  Reto""",
+{_cmd('*/8ball* <pregunta>')}  — Bola 8 mágica
+{_cmd('*/ship* @u1 @u2')}      — Compatibilidad
+{_cmd('*/dado*')}              — Tirar dado 1-6
+{_cmd('*/moneda*')}            — Cara o cruz
+{_cmd('*/elegir* a | b | c')}  — Elegir opción
+{_cmd('*/proyectarse*')}       — Proyectarse
+{_cmd('*/insultar*')}          — Insulto random
+{_cmd('*/piropear*')}          — Piropear
+{_cmd('*/verdad*')}            — Verdad
+{_cmd('*/reto*')}              — Reto
 
-    "comunidad": f"""{_bold("COMUNIDAD")}
-────────────────────
+{_frame_bot()}""",
 
-› */grupo*
+    "comunidad": f"""{_frame_top('COMUNIDAD')}
+{_frame_mid()}
+{_cmd('*/grupo*')}
   Información del grupo
 
-› */link*
+{_cmd('*/link*')}
   Enlace de invitación
 
-› */admins*
+{_cmd('*/admins*')}
   Lista de administradores
 
-› */todos* <texto>
+{_cmd('*/todos* <texto>')}
   Mencionar a todos
 
-› */abrir* · */cerrar*
+{_cmd('*/abrir* · */cerrar*')}
   Abrir o cerrar el grupo
 
-› */kick* @user
+{_cmd('*/kick* @user')}
   Expulsar miembro
 
-› */limpiar* [n]
+{_cmd('*/limpiar* [n]')}
   Borrar mensajes del bot
 
-────────────────────
+{_frame_bot()}
 El bot y tú debéis ser administradores""",
 
-    "seguridad": f"""{_bold("SEGURIDAD")}
-────────────────────
-
-› */mod*
+    "seguridad": f"""{_frame_top('SEGURIDAD')}
+{_frame_mid()}
+{_cmd('*/mod*')}
   Estado de moderación
 
-› */filtro* on|off
+{_cmd('*/filtro* on|off')}
   Filtro de groserías
 
-› */spam* on|off
+{_cmd('*/spam* on|off')}
   Anti-spam
 
-› */banear* on|off
+{_cmd('*/banear* on|off')}
   Expulsión por spam
 
-› */estado*
-  Resumen general del bot""",
+{_cmd('*/estado*')}
+  Resumen general del bot
+
+{_frame_bot()}""",
 }
 
 
@@ -245,254 +266,263 @@ def get_menu(kind, category="", bot_name="TAVIK BOT"):
     name_b = _bold(name)
 
     if kind == "main":
-        return f"""{name_b}
-────────────────────
-{_bold("MENU PRINCIPAL")}
+        return f"""┏━━━━━━━━━━━━━━━━━━━━┓
+┃  {name_b}
+┣━━━━━━━━━━━━━━━━━━━━┫
+┃  {_bold('MENU PRINCIPAL')}
+┗━━━━━━━━━━━━━━━━━━━━┛
 
 Elige una categoría:
 
-› */creacion*      Stickers y media
-› */herramientas*  Utilidades
-› */vinculos*      Relaciones
-› */diversion*     Juegos y acciones
-› */comunidad*     Grupos
-› */seguridad*     Moderación
+{_cmd('*/creacion*')}      Stickers y media
+{_cmd('*/herramientas*')}  Utilidades
+{_cmd('*/vinculos*')}      Relaciones
+{_cmd('*/diversion*')}     Juegos y acciones
+{_cmd('*/comunidad*')}     Grupos
+{_cmd('*/seguridad*')}     Moderación
 
-────────────────────
-*/menu-global* · */menug*  — Lista completa
-*/menu-admin*              — Solo dueño
-*/estado*                  — Estado del bot
+┏━━━━━━━━━━━━━━━━━━━━┓
+{_cmd('*/menu-global* · */menug*')}
+  Lista completa
+{_cmd('*/menu-admin*')}
+  Solo dueño
+{_cmd('*/estado*')}
+  Estado del bot
+┗━━━━━━━━━━━━━━━━━━━━┛
 
-v3.3.1
+v3.3.2
 Ayuda: */ayuda <comando>*"""
 
     if kind == "category":
         return CATEGORIES.get(category, "Categoría no encontrada. Usa */menu*.")
 
     if kind == "global":
-        return f"""{name_b}
-────────────────────
-{_bold("LISTA GLOBAL DE COMANDOS")}
+        return f"""┏━━━━━━━━━━━━━━━━━━━━┓
+┃  {name_b}
+┣━━━━━━━━━━━━━━━━━━━━┫
+┃  {_bold('LISTA GLOBAL')}
+┗━━━━━━━━━━━━━━━━━━━━┛
 
 Más de 80 comandos organizados
 por categorías.
 
-── {_bold("CREACION VISUAL")} ──
+── {_bold('CREACION VISUAL')} ──
 
-› */s* · */stk* · */st*
+{_cmd('*/s* · */stk* · */st*')}
   Imagen o video → sticker
 
-› */s-a* · */sa*
+{_cmd('*/s-a* · */sa*')}
   Sticker animado con audio
 
-› */steal* · */robar* <nombre>
+{_cmd('*/steal* · */robar* <nombre>')}
   Robar sticker (también con audio)
 
-› */vrit* · */texto* <texto>
+{_cmd('*/vrit* · */texto* <texto>')}
   Sticker de texto
 
-› */qr* <texto>
+{_cmd('*/qr* <texto>')}
   Código QR como sticker
 
-› */cut*
+{_cmd('*/cut*')}
   Recorte cuadrado 1:1
 
-› */stimg*
+{_cmd('*/stimg*')}
   Sticker → imagen PNG
 
-› */stmp4* · */st2mp4*
+{_cmd('*/stmp4* · */st2mp4*')}
   Sticker → video MP4
 
-› */vd* <link>
+{_cmd('*/vd* <link>')}
   Descargar media (YT, TikTok…)
 
-› */vdmp3* · */mp3*
+{_cmd('*/vdmp3* · */mp3*')}
   Video → MP3
 
-› */tts* <texto>
+{_cmd('*/tts* <texto>')}
   Texto a voz
 
-› */revelar* · */ver*
+{_cmd('*/revelar* · */ver*')}
   Revelar “una sola vista”
 
-── {_bold("HERRAMIENTAS")} ──
+── {_bold('HERRAMIENTAS')} ──
 
-› */traducir* · */tr* <de> <a> <texto>
+{_cmd('*/traducir* · */tr* <de> <a> <texto>')}
   Traducir entre idiomas
 
-› */clima* · */weather* <ciudad>
+{_cmd('*/clima* · */weather* <ciudad>')}
   Clima actual
 
-› */cancel* · */cancelar*
+{_cmd('*/cancel* · */cancelar*')}
   Cancelar operación en curso
 
-› */ayuda* <comando>
+{_cmd('*/ayuda* <comando>')}
   Guía de un comando
 
-› */creador*
+{_cmd('*/creador*')}
   Dueño del bot
 
-› */version* · */ver*
+{_cmd('*/version* · */ver*')}
   Versión y novedades
 
-› */menu*
+{_cmd('*/menu*')}
   Menú principal
 
-› */menu-global* · */menug*
+{_cmd('*/menu-global* · */menug*')}
   Esta lista completa
 
-› */estado* · */status*
+{_cmd('*/estado* · */status*')}
   Estado ON/OFF del bot
 
-── {_bold("VINCULOS")} ──
+── {_bold('VINCULOS')} ──
 
-› */novios* @user
+{_cmd('*/novios* @user')}
   Pareja al instante
 
-› */casarse* @user
+{_cmd('*/casarse* @user')}
   Propuesta de matrimonio
 
-› */aceptar*
+{_cmd('*/aceptar*')}
   Aceptar propuesta
 
-› */rechazar*
+{_cmd('*/rechazar*')}
   Rechazar propuesta
 
-› */romper* [@user]
+{_cmd('*/romper* [@user]')}
   Terminar relación
 
-› */pareja*
+{_cmd('*/pareja*')}
   Ver pareja actual
 
-── {_bold("DIVERSION")} ──
+── {_bold('DIVERSION')} ──
 
 *Acciones*
-› */suerte*     — Buena suerte
-› */beso*       — Dar un beso
-› */golpe*      — Golpear
-› */abrazo*     — Abrazar
-› */matar*      — Matar (broma)
-› */bailar*     — Bailar
-› */patada*     — Dar patada
-› */cachetada*  — Cacheteada
-› */nalgada*    — Nalgada
-› */acariciar*  — Acariciar
-› */mordida*    — Morder
-› */mirada*     — Mirada intensa
-› */grito*      — Gritar
-› */bañate*     — Mandar a bañarse
-› */duerme*     — Mandar a dormir
-› */estudia*    — Mandar a estudiar
-› */come*       — Mandar a comer
-› */corre*      — Hacer correr
-› */salta*      — Hacer saltar
-› */llora*      — Hacer llorar
-› */rie*        — Hacer reír
-› */saluda*     — Saludar
-› */despide*    — Despedir
-› */abofetea*   — Abofetear
-› */empuja*     — Empujar
-› */apunta*     — Apuntar
+{_cmd('*/suerte*')}      — Buena suerte
+{_cmd('*/beso*')}        — Dar un beso
+{_cmd('*/golpe*')}       — Golpear
+{_cmd('*/abrazo*')}      — Abrazar
+{_cmd('*/matar*')}       — Matar (broma)
+{_cmd('*/bailar*')}      — Bailar
+{_cmd('*/patada*')}      — Dar patada
+{_cmd('*/cachetada*')}   — Cacheteada
+{_cmd('*/nalgada*')}     — Nalgada
+{_cmd('*/acariciar*')}   — Acariciar
+{_cmd('*/mordida*')}     — Morder
+{_cmd('*/mirada*')}      — Mirada intensa
+{_cmd('*/grito*')}       — Gritar
+{_cmd('*/bañate*')}      — Mandar a bañarse
+{_cmd('*/duerme*')}      — Mandar a dormir
+{_cmd('*/estudia*')}     — Mandar a estudiar
+{_cmd('*/come*')}        — Mandar a comer
+{_cmd('*/corre*')}       — Hacer correr
+{_cmd('*/salta*')}       — Hacer saltar
+{_cmd('*/llora*')}       — Hacer llorar
+{_cmd('*/rie*')}         — Hacer reír
+{_cmd('*/saluda*')}      — Saludar
+{_cmd('*/despide*')}     — Despedir
+{_cmd('*/abofetea*')}    — Abofetear
+{_cmd('*/empuja*')}      — Empujar
+{_cmd('*/apunta*')}      — Apuntar
 
 *Medidores*
-› */gay*           — % gay
-› */simp*          — % simp
-› */amor*          — % de amor
-› */inteligencia*  — Nivel de IQ
-› */pendejo*       — % pendejo
-› */cringe*        — Nivel cringe
-› */based*         — Nivel based
-› */frio*          — Qué tan frío
-› */calor*         — Qué tan caliente
-› */iq*            — IQ estimado
-› */rico*          — % rico
-› */pobre*         — % pobre
-› */feo*           — % feo
-› */bonito*        — % bonito
-› */alto*          — Estatura alta
-› */bajo*          — Estatura baja
-› */tonto*         — % tonto
-› */crack*         — Nivel crack
-› */virgen*        — % virgen
-› */ligon*         — Nivel ligón
+{_cmd('*/gay*')}            — % gay
+{_cmd('*/simp*')}           — % simp
+{_cmd('*/amor*')}           — % de amor
+{_cmd('*/inteligencia*')}   — Nivel de IQ
+{_cmd('*/pendejo*')}        — % pendejo
+{_cmd('*/cringe*')}         — Nivel cringe
+{_cmd('*/based*')}          — Nivel based
+{_cmd('*/frio*')}           — Qué tan frío
+{_cmd('*/calor*')}          — Qué tan caliente
+{_cmd('*/iq*')}             — IQ estimado
+{_cmd('*/rico*')}           — % rico
+{_cmd('*/pobre*')}          — % pobre
+{_cmd('*/feo*')}            — % feo
+{_cmd('*/bonito*')}         — % bonito
+{_cmd('*/alto*')}           — Estatura alta
+{_cmd('*/bajo*')}           — Estatura baja
+{_cmd('*/tonto*')}          — % tonto
+{_cmd('*/crack*')}          — Nivel crack
+{_cmd('*/virgen*')}         — % virgen
+{_cmd('*/ligon*')}          — Nivel ligón
 
 *Otros*
-› */8ball* <pregunta>  — Bola 8 mágica
-› */ship* @u1 @u2      — Compatibilidad
-› */dado*              — Tirar dado 1-6
-› */moneda*            — Cara o cruz
-› */elegir* a | b | c  — Elegir opción
-› */proyectarse*       — Proyectarse
-› */insultar*          — Insulto random
-› */piropear*          — Piropear
-› */verdad*            — Verdad
-› */reto*              — Reto
+{_cmd('*/8ball* <pregunta>')}  — Bola 8 mágica
+{_cmd('*/ship* @u1 @u2')}      — Compatibilidad
+{_cmd('*/dado*')}              — Tirar dado 1-6
+{_cmd('*/moneda*')}            — Cara o cruz
+{_cmd('*/elegir* a | b | c')}  — Elegir opción
+{_cmd('*/proyectarse*')}       — Proyectarse
+{_cmd('*/insultar*')}          — Insulto random
+{_cmd('*/piropear*')}          — Piropear
+{_cmd('*/verdad*')}            — Verdad
+{_cmd('*/reto*')}              — Reto
 
-── {_bold("COMUNIDAD")} ──
+── {_bold('COMUNIDAD')} ──
 
-› */grupo*
+{_cmd('*/grupo*')}
   Información del grupo
 
-› */link*
+{_cmd('*/link*')}
   Enlace de invitación
 
-› */admins*
+{_cmd('*/admins*')}
   Lista de administradores
 
-› */todos* <texto>
+{_cmd('*/todos* <texto>')}
   Mencionar a todos
 
-› */abrir* · */cerrar*
+{_cmd('*/abrir* · */cerrar*')}
   Abrir o cerrar el grupo
 
-› */kick* @user
+{_cmd('*/kick* @user')}
   Expulsar miembro
 
-› */limpiar* [n]
+{_cmd('*/limpiar* [n]')}
   Borrar mensajes del bot
 
-── {_bold("SEGURIDAD")} ──
+── {_bold('SEGURIDAD')} ──
 
-› */mod*
+{_cmd('*/mod*')}
   Estado de moderación
 
-› */filtro* on|off
+{_cmd('*/filtro* on|off')}
   Filtro de groserías
 
-› */spam* on|off
+{_cmd('*/spam* on|off')}
   Anti-spam
 
-› */banear* on|off
+{_cmd('*/banear* on|off')}
   Expulsión por spam
 
-› */estado*
+{_cmd('*/estado*')}
   Resumen general
 
-── {_bold("PANEL DUENO")} ──
+── {_bold('PANEL DUENO')} ──
 
-› */menu-admin*
+{_cmd('*/menu-admin*')}
   Panel de administración
 
-› */name-bot* <nombre>
+{_cmd('*/name-bot* <nombre>')}
   Nombre visible del bot
 
-› */stname* Nombre | Autor
+{_cmd('*/stname* Nombre | Autor')}
   Pack de stickers
 
-› */setphone* <número>
+{_cmd('*/setphone* <número>')}
   Número del bot
 
-› */bot on* · */bot off*
+{_cmd('*/bot on* · */bot off*')}
   Activar o desactivar en grupo
 
-› */cbsticker* · */cdmsj*
+{_cmd('*/cbsticker* · */cdmsj*')}
   Cooldown modo 4
 
-› */s-duracion* <s>
+{_cmd('*/s-duracion* <s>')}
   Duración de stickers
 
-────────────────────
+┏━━━━━━━━━━━━━━━━━━━━┓
 Categorías: */menu*
-v3.3.1"""
+v3.3.2
+┗━━━━━━━━━━━━━━━━━━━━┛"""
 
     raise ValueError("Tipo de menú desconocido")
