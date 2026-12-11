@@ -84,7 +84,9 @@ El resultado se envía de nuevo (imagen o video según el original).`,
   stimg: `*/stimg* — Convierte un sticker en imagen PNG.
 
 Uso: *responde* a un sticker con /stimg.
-Sirve para editar el sticker en otra app o guardarlo como foto.`,
+Sirve para editar el sticker en otra app o guardarlo como foto.
+Alias: /toimg · /st2img
+Funciona con stickers estáticos y animados (exporta el primer frame).`,
 
   stmp4: `*/stmp4* — Convierte un sticker (animado o no) en video MP4.
 
