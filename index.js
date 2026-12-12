@@ -1121,8 +1121,10 @@ async function stickerToMp4(webpBuffer, audioBuffer) {
     return result
   }
   let lastError = ''
-  // Tope de seguridad (no rellenar con bucles)
-  const maxDur = Math.max(3, Math.min(Number(config.STICKER_DURATION) || 8, 30))
+  // /stmp4 conserva la duración original del WebP; STICKER_DURATION solo
+  // controla la creación de stickers animados (/s), no la conversión a MP4.
+  // Límite defensivo independiente para metadatos dañados o archivos anómalos.
+  const maxDur = 120
 
   // Duración real = suma de todos los frames ANMF (del buffer limpio, no recortado a 24)
   let naturalDur = 0
@@ -1178,7 +1180,7 @@ async function stickerToMp4(webpBuffer, audioBuffer) {
         )
         if (audioPath) args.push('-c:a', 'aac', '-b:a', '96k', '-shortest')
         args.push(salida)
-        await runFfmpeg(args, 90000)
+        await runFfmpeg(args, 35000)
         if (validOutput()) return readOutput()
       } catch (e) {
         lastError = e.message || String(e)
@@ -1211,9 +1213,11 @@ async function stickerToMp4(webpBuffer, audioBuffer) {
           const outPng = path.join(framesDir, `c_${String(i).padStart(3, '0')}.png`)
           fs.writeFileSync(wPath, fr.webp)
           try {
-            await runFfmpeg(['-y', '-hide_banner', '-loglevel', 'error', '-i', wPath, '-frames:v', '1', '-update', '1', patchPng], 12000)
+            await runBin('dwebp', [wPath, '-o', patchPng], 10000)
           } catch (_) {
-            try { await runBin('dwebp', [wPath, '-o', patchPng], 10000) } catch (__) {}
+            try {
+              await runFfmpeg(['-y', '-hide_banner', '-loglevel', 'error', '-i', wPath, '-frames:v', '1', '-update', '1', patchPng], 12000)
+            } catch (__) {}
           }
           if (!fs.existsSync(patchPng) || fs.statSync(patchPng).size < 40) continue
           const x = Math.max(0, fr.x | 0)
