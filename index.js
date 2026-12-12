@@ -1121,18 +1121,18 @@ async function stickerToMp4(webpBuffer, audioBuffer) {
     return result
   }
   let lastError = ''
-  const maxDur = Math.max(3, Math.min(Number(config.STICKER_DURATION) || 8, 30))
+  // Duración objetivo del MP4 (antes muchos salían en ~2s por el loop del webp)
+  const maxDur = Math.max(4, Math.min(Number(config.STICKER_DURATION) || 8, 30))
 
   const even = (n) => Math.max(2, n - (n % 2))
 
   try {
-    // === 1) ffmpeg directo (rápido) — prioridad v3.4.3 ===
-    try {
-      // stream_loop + ignore_loop: repite el sticker hasta maxDur (no se queda en 2s)
+    // === 1) ffmpeg directo (rápido) — prioridad ===
+    // Varias variantes: algunos builds de ffmpeg en Termux ignoran -stream_loop en webp
+    const tryDirect = async (extraInputArgs, extraOutputArgs) => {
       const args = [
         '-y', '-hide_banner', '-loglevel', 'error',
-        '-stream_loop', '-1',
-        '-ignore_loop', '0',
+        ...extraInputArgs,
         '-i', inputWebp
       ]
       if (audioPath) args.push('-i', audioPath)
@@ -1143,11 +1143,48 @@ async function stickerToMp4(webpBuffer, audioBuffer) {
         '-t', String(maxDur),
         '-vf', 'fps=12,scale=trunc(iw/2)*2:trunc(ih/2)*2:flags=fast_bilinear,format=yuv420p',
         '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '26', '-pix_fmt', 'yuv420p',
-        '-movflags', '+faststart'
+        '-movflags', '+faststart',
+        ...extraOutputArgs
       )
       if (audioPath) {
-        args.push('-c:a', 'aac', '-b:a', '96k')
+        args.push('-c:a', 'aac', '-b:a', '96k', '-shortest')
       }
+      args.push(salida)
+      await runFfmpeg(args, 60000)
+      return validOutput()
+    }
+
+    try {
+      // 1a) loop infinito + duración fija (ideal)
+      if (await tryDirect(['-stream_loop', '-1', '-ignore_loop', '0'], [])) return readOutput()
+    } catch (e) {
+      lastError = e.message || String(e)
+      safeUnlink(salida)
+    }
+    try {
+      // 1b) sin ignore_loop (algunos ffmpeg antiguos)
+      if (await tryDirect(['-stream_loop', '-1'], [])) return readOutput()
+    } catch (e) {
+      lastError = e.message || String(e)
+      safeUnlink(salida)
+    }
+    try {
+      // 1c) filtro loop explícito (más compatible en Termux)
+      const args = [
+        '-y', '-hide_banner', '-loglevel', 'error',
+        '-i', inputWebp
+      ]
+      if (audioPath) args.push('-i', audioPath)
+      args.push('-map', '0:v:0')
+      if (audioPath) args.push('-map', '1:a:0?')
+      else args.push('-an')
+      args.push(
+        '-t', String(maxDur),
+        '-vf', 'loop=loop=-1:size=1000:start=0,setpts=N/(12*TB),fps=12,scale=trunc(iw/2)*2:trunc(ih/2)*2:flags=fast_bilinear,format=yuv420p',
+        '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '26', '-pix_fmt', 'yuv420p',
+        '-movflags', '+faststart'
+      )
+      if (audioPath) args.push('-c:a', 'aac', '-b:a', '96k', '-shortest')
       args.push(salida)
       await runFfmpeg(args, 60000)
       if (validOutput()) return readOutput()
@@ -1249,11 +1286,19 @@ async function stickerToMp4(webpBuffer, audioBuffer) {
           else canvasPath = outPng
         }
         if (composed.length) {
+          // Repetir la secuencia de frames hasta alcanzar maxDur (evita videos de ~2s)
+          const naturalSec = Math.max(0.2, totalMs / 1000)
+          const loopsNeeded = Math.max(1, Math.ceil(maxDur / naturalSec))
           const listFile = path.join(framesDir, 'list.txt')
-          const lines = composed.map(c => `file '${c.path}'\nduration ${c.dur / 1000}`)
+          const lines = []
+          for (let L = 0; L < loopsNeeded; L++) {
+            for (const c of composed) {
+              lines.push(`file '${c.path}'`)
+              lines.push(`duration ${c.dur / 1000}`)
+            }
+          }
           lines.push(`file '${composed[composed.length - 1].path}'`)
           fs.writeFileSync(listFile, lines.join('\n'))
-          const durSec = Math.min(maxDur, Math.max(1, totalMs / 1000))
           const args = [
             '-y', '-hide_banner', '-loglevel', 'error',
             '-f', 'concat', '-safe', '0', '-i', listFile
@@ -1263,7 +1308,7 @@ async function stickerToMp4(webpBuffer, audioBuffer) {
           if (audioPath) args.push('-map', '1:a:0?')
           else args.push('-an')
           args.push(
-            '-t', String(durSec),
+            '-t', String(maxDur),
             '-vf', `scale=${cw}:${ch}:flags=fast_bilinear,format=yuv420p`,
             '-r', '12',
             '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '28', '-pix_fmt', 'yuv420p',
@@ -1271,7 +1316,7 @@ async function stickerToMp4(webpBuffer, audioBuffer) {
           )
           if (audioPath) args.push('-c:a', 'aac', '-b:a', '96k', '-shortest')
           args.push(salida)
-          await runFfmpeg(args, 60000)
+          await runFfmpeg(args, 90000)
           if (validOutput()) return readOutput()
         }
       }
@@ -1815,39 +1860,47 @@ function buildAdminMenu() {
   const cd = config.getCooldownConfig()
   const ownerCd = global.__tavikOwnerCooldown ? 'ON' : 'OFF'
   return `*${config.botDisplayName}* · *ADMIN*
-_Solo el dueño_
+_Solo el dueño del bot_
 
 ━━ CONTROL ━━
-▸ */cooldown* 1|2|3|4 — niveles de espera — ritmo de espera
-▸ */cbsticker* <seg> — espera stickers (modo 4)
-▸ */cdmsj* <seg> — espera mensajes (modo 4)
-▸ */ownercd* on|off — probar esperas: *${ownerCd}*
-▸ */bot* on|off — activar bot en grupo
-▸ */grupos* — listar grupos
-▸ */privado* on|off — comandos en DM
-▸ */name-bot* <nombre> — nombre visible
-▸ */setphone* <número> — cambiar número bot
-▸ */codigo* — pedir código de vinculación
+▸ */cooldown* 1|2|3|4 — ritmos de espera entre comandos
+   1 rápido · 2 normal · 3 estricto (1 a 1) · 4 máximo
+▸ */cbsticker* <seg> — segundos entre stickers (solo modo 4)
+▸ */cdmsj* <seg> — segundos entre comandos normales (modo 4)
+▸ */ownercd* on|off — aplicar cooldown también al dueño: *${ownerCd}*
+▸ */bot* on|off — activar o apagar el bot en este grupo
+▸ */grupos* — lista grupos donde el bot está apagado
+▸ */privado* on|off — permitir o bloquear comandos en chat privado
+▸ */name-bot* <nombre> — cambia el nombre visible del bot en menús
+▸ */setphone* <número> — cambia el número del bot (pide re-vincular)
+▸ */codigo* — pide código/QR de vinculación del número actual
 
 ━━ STICKERS ━━
-▸ */s-duracion* <s> — duración: *${config.STICKER_DURATION}s*
-▸ */limite* on|off — límite de stickers
-▸ */stname* Nombre | Autor — pack de stickers
-▸ */setaviso* <jid> — aviso online/offline
+▸ */s-duracion* <s> — duración máx. de stickers animados: *${config.STICKER_DURATION}s*
+▸ */limite* on|off — límite de stickers por usuario (anti-abuso)
+▸ */stname* Nombre | Autor — nombre y autor del pack de stickers
+▸ */setaviso* <jid> — chat donde avisar online/offline del bot
 
-━━ MOD ━━
-▸ */mod* — estado moderación
-▸ */filtro* · */spam* · */banear* — filtros
-▸ */estado* — resumen
+━━ MODERACIÓN ━━
+▸ */mod* — muestra filtro, anti-spam y ban de este grupo
+▸ */filtro* on|off — filtro de groserías (borra y avisa)
+▸ */spam* on|off — anti-spam de textos/stickers repetidos
+▸ */banear* on|off — expulsar al llegar al límite de spam
+▸ */estado* — resumen global (cooldown, límites, privado, etc.)
 
 ━━ DEV / VIP ━━
-▸ */m-list* */m-set* */m-reset* */m-dump*
-▸ */vip* */ping* */uptime* */botinfo*
-▸ */say* */hidetag* */calc* */owner*
+▸ */m-list* · */m-set* · */m-reset* · */m-dump* — memoria/ajustes internos
+▸ */vip* — herramientas VIP del dueño
+▸ */ping* · */uptime* · */botinfo* — latencia, tiempo activo e info
+▸ */say* <texto> — el bot escribe un mensaje
+▸ */hidetag* <texto> — menciona a todos de forma oculta
+▸ */calc* <expresión> — calculadora
+▸ */owner* — muestra datos del dueño
 
 ──────────────
 Cooldown: *${cd.label}* · Stickers: *${config.STICKER_DURATION}s*
-Tel: *${config.PHONE_NUMBER || '—'}* · Límite: *${config.LIMIT_ENABLED ? 'ON' : 'OFF'}*`
+Tel: *${config.PHONE_NUMBER || '—'}* · Límite: *${config.LIMIT_ENABLED ? 'ON' : 'OFF'}*
+Owner-CD: *${ownerCd}*`
 }
 
 function buildStatusMenu(jid) {
@@ -1951,10 +2004,38 @@ async function ensurePhoneConfig() {
 }
 
 
+function loadPreferQrFlag() {
+  try {
+    const flagPath = path.join(__dirname, 'auth_prefer_qr.flag')
+    if (fs.existsSync(flagPath)) {
+      const v = fs.readFileSync(flagPath, 'utf8').trim()
+      return v === '1' || v === 'true' || v === 'qr'
+    }
+  } catch (_) {}
+  return false
+}
+
+function savePreferQrFlag(preferQr) {
+  try {
+    const flagPath = path.join(__dirname, 'auth_prefer_qr.flag')
+    fs.writeFileSync(flagPath, preferQr ? '1' : '0', 'utf8')
+  } catch (_) {}
+}
+
+function clearPreferQrFlag() {
+  try {
+    const flagPath = path.join(__dirname, 'auth_prefer_qr.flag')
+    if (fs.existsSync(flagPath)) fs.unlinkSync(flagPath)
+  } catch (_) {}
+}
+
 async function startBot() {
   if (isStarting) return
   isStarting = true
-  if (global.__tavikPreferQr === undefined) global.__tavikPreferQr = false
+  // Preferencia QR/código sobrevive al process.exit del /aceptar
+  if (global.__tavikPreferQr === undefined) {
+    global.__tavikPreferQr = loadPreferQrFlag()
+  }
 
   const { state, saveCreds } = await useMultiFileAuthState('auth_info')
   const { version } = await fetchLatestBaileysVersion()
@@ -2008,8 +2089,8 @@ async function startBot() {
           console.error('==> PHONE_NUMBER vacío. No se puede pedir código de vinculación.')
           return
         }
-        // Solo codigo numerico si NO se eligio QR
-        if (global.__tavikPreferQr) return
+        // Solo codigo numerico si NO se eligio QR (salvo fallback forzado)
+        if (global.__tavikPreferQr && !global.__tavikForcePairingCode) return
         const code = await sock.requestPairingCode(phone)
         if (!pairingStopped && !sock.authState.creds.registered) {
           printPairingCodeTerminal(code)
@@ -2017,8 +2098,14 @@ async function startBot() {
             `Intentos restantes: ${MAX_PAIRING_ATTEMPTS - pairingAttempts}`,
             'cyan'
           ))
-          // Guardar ultimo codigo por si se quiere mostrar luego
           global.__tavikLastPairingCode = String(code || '')
+          try {
+            fs.writeFileSync(
+              path.join(__dirname, 'last_pairing_code.txt'),
+              String(code || ''),
+              'utf8'
+            )
+          } catch (_) {}
         }
       } catch (err) {
         console.log(colorText('Error pidiendo código: ' + (err?.message || err), 'red'))
@@ -2030,6 +2117,7 @@ async function startBot() {
           !sock.authState.creds.registered &&
           pairingAttempts < MAX_PAIRING_ATTEMPTS
         ) {
+          // No reintentar en bucle corto: el usuario ve un código cada 3 min como máximo
           console.log(colorText('==> Próximo intento de vinculación en 3 minutos...', 'yellow'))
           schedulePairingCode(PAIRING_RETRY_MS)
         } else if (pairingAttempts >= MAX_PAIRING_ATTEMPTS) {
@@ -2042,8 +2130,16 @@ async function startBot() {
   // Si no hay sesion: solo el metodo elegido
   if (!sock.authState?.creds?.registered) {
     global.__tavikQrPrinted = false
+    global.__tavikForcePairingCode = false
     if (global.__tavikPreferQr) {
       console.log(colorText('==> Esperando codigo QR (escanear en WhatsApp)...', 'yellow'))
+      // Si en ~12s no llega QR, WhatsApp puede estar forzando código numérico
+      setTimeout(() => {
+        if (pairingStopped || sock.authState?.creds?.registered || global.__tavikQrPrinted) return
+        console.log(colorText('==> No llegó QR. Solicitando código numérico de vinculación...', 'yellow'))
+        global.__tavikForcePairingCode = true
+        schedulePairingCode(500)
+      }, 12000)
     } else {
       console.log(colorText('==> Solicitando codigo de vinculacion...', 'yellow'))
       schedulePairingCode(2500)
@@ -2153,13 +2249,19 @@ async function startBot() {
       reconnectAttempts = 0
       pairingAttempts = 0
       stopPairingCode()
+      clearPreferQrFlag()
+      global.__tavikForcePairingCode = false
+      try {
+        const p = path.join(__dirname, 'auth_notify_jid.txt')
+        if (fs.existsSync(p)) fs.unlinkSync(p)
+      } catch (_) {}
       try { process.stdout.write('\x1Bc') } catch (_) {}
       console.log('')
       console.log(colorText('========================================', 'green'))
       console.log(colorText('  ==> CONECTADO A WHATSAPP', 'green'))
       console.log(colorText('========================================', 'green'))
       console.log(colorText(`  Nombre visible: ${config.botDisplayName}`, 'cyan'))
-      console.log(colorText(`  Versión: 3.4.3`, 'cyan'))
+      console.log(colorText(`  Versión: 3.4.4`, 'cyan'))
       console.log(colorText('  Estado: listo', 'cyan'))
       console.log('')
       if (config.ANNOUNCE_ONLINE && config.ANNOUNCE_JID) {
@@ -2224,14 +2326,24 @@ async function startBot() {
       // Comandos de moderación
       if (await handleModerationCommands(cmd, msg, sock, jid, args)) return
 
-      // Cooldown: owner exento salvo /ownercd on. Sin texto: solo ⏰ y no ejecuta.
-      const isStickerCmd = ['/s', '/sticker', '/stk', '/st', '/vrit', '/s-a', '/sa', '/s-audio', '/stickeraudio', '/steal', '/robar', '/stimg', '/stmp4', '/st2mp4', '/toimg', '/cut'].includes(cmd)
+      // Cooldown: owner exento salvo /ownercd on.
+      // En modo 3-4 también bloquea si el chat está ocupado (procesando otro comando).
+      const isStickerCmd = ['/s', '/sticker', '/stk', '/st', '/vrit', '/texto', '/wy-st', '/wyst', '/s-a', '/sa', '/s-audio', '/stickeraudio', '/steal', '/robar', '/stimg', '/stmp4', '/st2mp4', '/toimg', '/cut', '/qr'].includes(cmd)
       const forceOwnerCd = Boolean(global.__tavikOwnerCooldown)
-      if (cmd.startsWith('/') && (!ownerHere || forceOwnerCd)) {
+      const subjectToCd = !ownerHere || forceOwnerCd
+      if (cmd.startsWith('/') && subjectToCd) {
         const cdType = isStickerCmd ? 'sticker' : 'msg'
         const cd = checkCooldown(user, cdType)
         if (!cd.ok) {
           try { await react(sock, msg, '⏰') } catch (_) {}
+          // Aviso con texto para que se note (antes solo emoji y parecía que no hacía nada)
+          try {
+            const waitText = config.t('cooldown_wait', {
+              left: String(cd.left || 1),
+              tipo: cd.tipo === 'procesando' ? 'procesando' : (cd.tipo || cdType)
+            })
+            await sock.sendMessage(jid, { text: waitText }, { quoted: msg })
+          } catch (_) {}
           return
         }
         // Marcar YA al aceptar el comando (así el tiempo sí se respeta)
@@ -2239,9 +2351,15 @@ async function startBot() {
       }
 
       // Modo 3+: bot ocupado en este chat → ⏳ y encolar turno
+      // Aplica a todos (incluido dueño) para no solapar trabajos pesados
       if (cmd.startsWith('/') && config.getCooldownConfig().sequential) {
         if (typeof isChatBusy === 'function' && isChatBusy(jid) && !isCurrentJobUser(jid, user)) {
           try { await react(sock, msg, '⏳') } catch (_) {}
+          try {
+            await sock.sendMessage(jid, {
+              text: '⏳ Hay otro comando en proceso en este chat. Espera un momento…'
+            }, { quoted: msg })
+          } catch (_) {}
           enqueueChatJob(jid, { msg, user, cmd, texto, args, ownerHere })
           return
         }
@@ -2676,17 +2794,28 @@ if (cmd === '/cbsticker' || cmd === '/cdsticker' || cmd === '/cdstickers') {
         const methodArg = (args[1] || act.method || 'codigo').toLowerCase()
         const preferQr = methodArg === 'qr' || methodArg === '2'
         global.__tavikPreferQr = preferQr
+        savePreferQrFlag(preferQr)
         config.PHONE_NUMBER = act.phone
         config.saveSettings()
         pendingPhoneAction = null
+        // Guardar chat del dueño por si más adelante se puede notificar el código
+        try {
+          fs.writeFileSync(
+            path.join(__dirname, 'auth_notify_jid.txt'),
+            String(jid || ''),
+            'utf8'
+          )
+        } catch (_) {}
         await sock.sendMessage(jid, {
           text: '✅ *Vinculación aceptada*\n' +
             'Número: *' + act.phone + '*\n' +
-            'Método: *' + (preferQr ? 'QR en Termux' : 'código en Termux') + '*\n\n' +
+            'Método: *' + (preferQr ? 'QR en Termux' : 'código numérico') + '*\n\n' +
             'El bot se reiniciará ahora.\n' +
-            'Abre *Termux* y espera el ' + (preferQr ? 'QR' : 'código') + '.\n' +
-            'Luego: WhatsApp → Dispositivos vinculados → vincular.\n\n' +
-            '_El código/QR solo puede mostrarse en la terminal porque el bot aún no está conectado._'
+            'Abre *Termux* y espera el ' + (preferQr ? 'QR' : 'código de 8 dígitos') + '.\n' +
+            'Luego: WhatsApp → Dispositivos vinculados → ' +
+            (preferQr ? 'vincular dispositivo (escanear QR)' : 'vincular con número de teléfono') + '.\n\n' +
+            '⚠️ *Importante:* mientras no esté vinculado, el bot *no puede* mandar el código/QR por WhatsApp (no hay sesión). Míralo en Termux.\n' +
+            'Si pediste QR y en Termux sale un *código numérico*, úsalo igual (WhatsApp a veces fuerza ese método).'
         }, { quoted: msg })
         setTimeout(() => {
           try {
@@ -2696,7 +2825,7 @@ if (cmd === '/cbsticker' || cmd === '/cdsticker' || cmd === '/cdstickers') {
           try { process.stdout.write('\x1Bc') } catch (_) {}
           console.log(colorText('==> Reiniciando para vinculacion...', 'cyan'))
           process.exit(0)
-        }, 1200)
+        }, 1500)
         return
       }
 

@@ -17,3 +17,6 @@ settings.json
 auth_info_baileys/
 soundStickers.json
 .tavik_start.lock/
+auth_prefer_qr.flag
+auth_notify_jid.txt
+last_pairing_code.txt
