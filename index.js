@@ -1121,123 +1121,75 @@ async function stickerToMp4(webpBuffer, audioBuffer) {
     return result
   }
   let lastError = ''
-  // Tope de seguridad (no rellenar con bucles: se usa la duración natural del sticker)
+  // Tope de seguridad (no rellenar con bucles)
   const maxDur = Math.max(3, Math.min(Number(config.STICKER_DURATION) || 8, 30))
 
-  // Duración real del webp animado (suma de ANMF). Sin esto ffmpeg a veces corta o loopea mal.
+  // Duración real = suma de todos los frames ANMF (del buffer limpio, no recortado a 24)
   let naturalDur = 0
   let parsedAnim = null
   try {
-    parsedAnim = extractAnimatedWebpFrames(fs.readFileSync(inputWebp))
+    parsedAnim = extractAnimatedWebpFrames(clean)
+    if ((!parsedAnim || !parsedAnim.frames.length) && inputWebp !== entrada) {
+      parsedAnim = extractAnimatedWebpFrames(fs.readFileSync(inputWebp))
+    }
     if (parsedAnim && parsedAnim.frames && parsedAnim.frames.length) {
-      naturalDur = parsedAnim.frames.reduce((acc, fr) => acc + Math.max(20, fr.durationMs || 100), 0) / 1000
+      naturalDur = parsedAnim.frames.reduce((acc, fr) => acc + Math.max(20, Number(fr.durationMs) || 100), 0) / 1000
     }
   } catch (_) {}
 
-  // Una sola reproducción: duración natural (o audio si es más largo). Sin rellenar con repeticiones.
-  let targetDur = naturalDur > 0.15 ? naturalDur : 0
-  if (audioPath) {
-    // Si hay audio, al menos cubrir un poco; el -shortest ajustará
-    if (targetDur < 0.5) targetDur = Math.min(maxDur, 3)
+  // Intentar ffprobe si no se pudo leer ANMF
+  if (naturalDur < 0.2) {
+    try {
+      const probe = await runBin('ffprobe', [
+        '-v', 'error', '-show_entries', 'format=duration',
+        '-of', 'default=noprint_wrappers=1:nokey=1', inputWebp
+      ], 12000)
+      const d = parseFloat(String(probe || '').trim())
+      if (Number.isFinite(d) && d > 0.2 && d < 120) naturalDur = d
+    } catch (_) {}
   }
-  if (targetDur <= 0) targetDur = 2 // estático o duración desconocida
+
+  const isAnimated = !!(parsedAnim && parsedAnim.frames && parsedAnim.frames.length > 1)
+  // Una sola reproducción completa; sin bucles. Estático: 2s (o con audio un poco más).
+  let targetDur = naturalDur > 0.2 ? naturalDur : (isAnimated ? maxDur : 2)
+  if (audioPath && targetDur < 0.8) targetDur = Math.min(maxDur, Math.max(targetDur, 2))
   targetDur = Math.min(maxDur, Math.max(0.4, targetDur))
 
   const even = (n) => Math.max(2, n - (n % 2))
 
   try {
-    // === 1) ffmpeg directo, UNA sola pasada (sin stream_loop / sin filtro loop) ===
-    try {
-      const args = [
-        '-y', '-hide_banner', '-loglevel', 'error',
-        '-ignore_loop', '1', // no repetir el webp aunque el archivo diga loop infinito
-        '-i', inputWebp
-      ]
-      if (audioPath) args.push('-i', audioPath)
-      args.push('-map', '0:v:0')
-      if (audioPath) args.push('-map', '1:a:0?')
-      else args.push('-an')
-      args.push(
-        '-t', String(targetDur),
-        '-vf', 'fps=12,scale=trunc(iw/2)*2:trunc(ih/2)*2:flags=fast_bilinear,format=yuv420p',
-        '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '26', '-pix_fmt', 'yuv420p',
-        '-movflags', '+faststart'
-      )
-      if (audioPath) args.push('-c:a', 'aac', '-b:a', '96k', '-shortest')
-      args.push(salida)
-      await runFfmpeg(args, 60000)
-      if (validOutput()) return readOutput()
-    } catch (e) {
-      lastError = e.message || String(e)
-      safeUnlink(salida)
-    }
-    try {
-      // 1b) sin ignore_loop (algunos builds)
-      const args = [
-        '-y', '-hide_banner', '-loglevel', 'error',
-        '-i', inputWebp
-      ]
-      if (audioPath) args.push('-i', audioPath)
-      args.push('-map', '0:v:0')
-      if (audioPath) args.push('-map', '1:a:0?')
-      else args.push('-an')
-      args.push(
-        '-t', String(targetDur),
-        '-vf', 'fps=12,scale=trunc(iw/2)*2:trunc(ih/2)*2:flags=fast_bilinear,format=yuv420p',
-        '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '26', '-pix_fmt', 'yuv420p',
-        '-movflags', '+faststart'
-      )
-      if (audioPath) args.push('-c:a', 'aac', '-b:a', '96k', '-shortest')
-      args.push(salida)
-      await runFfmpeg(args, 60000)
-      if (validOutput()) return readOutput()
-    } catch (e) {
-      lastError = e.message || String(e)
-      safeUnlink(salida)
-    }
-
-    // === 2) un solo frame → video corto (estáticos) ===
-    try {
-      let gotPng = false
+    // === 1) ffmpeg directo: una pasada, duración natural, sin loop ===
+    if (isAnimated || naturalDur > 0.2) {
       try {
-        await runBin('dwebp', [inputWebp, '-o', pngPath], 15000)
-        gotPng = fs.existsSync(pngPath) && fs.statSync(pngPath).size > 40
-      } catch (_) {}
-      if (!gotPng) {
-        await runFfmpeg([
+        const args = [
           '-y', '-hide_banner', '-loglevel', 'error',
-          '-i', inputWebp, '-frames:v', '1', '-update', '1', pngPath
-        ], 15000)
-        gotPng = fs.existsSync(pngPath) && fs.statSync(pngPath).size > 40
-      }
-      if (gotPng) {
-        const stillDur = audioPath ? Math.min(maxDur, Math.max(targetDur, 2)) : Math.min(2.5, targetDur || 2)
-        const args = ['-y', '-hide_banner', '-loglevel', 'error', '-loop', '1', '-i', pngPath]
+          '-ignore_loop', '1',
+          '-i', inputWebp
+        ]
         if (audioPath) args.push('-i', audioPath)
         args.push('-map', '0:v:0')
         if (audioPath) args.push('-map', '1:a:0?')
         else args.push('-an')
         args.push(
-          '-t', String(stillDur),
-          '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2:flags=fast_bilinear,format=yuv420p',
-          '-r', '12', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '28', '-pix_fmt', 'yuv420p',
+          '-t', String(targetDur),
+          '-vf', 'fps=15,scale=trunc(iw/2)*2:trunc(ih/2)*2:flags=fast_bilinear,format=yuv420p',
+          '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '26', '-pix_fmt', 'yuv420p',
           '-movflags', '+faststart'
         )
         if (audioPath) args.push('-c:a', 'aac', '-b:a', '96k', '-shortest')
         args.push(salida)
-        await runFfmpeg(args, 30000)
+        await runFfmpeg(args, 90000)
         if (validOutput()) return readOutput()
+      } catch (e) {
+        lastError = e.message || String(e)
+        safeUnlink(salida)
       }
-    } catch (e) {
-      lastError = e.message || String(e)
-      safeUnlink(salida)
     }
 
-    // === 3) frames ANMF (lento, solo si lo anterior falló) — máx 24 frames ===
+    // === 2) frames ANMF completos (todos los frames, 1 reproducción) ===
     try {
-      const srcBuf = fs.readFileSync(inputWebp)
-      const parsed = extractAnimatedWebpFrames(srcBuf)
-      if (parsed && parsed.frames.length) {
+      const parsed = parsedAnim || extractAnimatedWebpFrames(fs.readFileSync(inputWebp))
+      if (parsed && parsed.frames.length > 1) {
         fs.mkdirSync(framesDir, { recursive: true })
         const cw = even(parsed.canvasW || parsed.frames[0].w || 512)
         const ch = even(parsed.canvasH || parsed.frames[0].h || 512)
@@ -1250,7 +1202,8 @@ async function stickerToMp4(webpBuffer, audioBuffer) {
         let canvasPath = canvas0
         const composed = []
         let totalMs = 0
-        const maxFrames = Math.min(parsed.frames.length, 24)
+        // TODOS los frames (antes el límite de 24 dejaba el video en ~2s)
+        const maxFrames = Math.min(parsed.frames.length, 200)
         for (let i = 0; i < maxFrames; i++) {
           const fr = parsed.frames[i]
           const wPath = path.join(framesDir, `p_${String(i).padStart(3, '0')}.webp`)
@@ -1283,14 +1236,14 @@ async function stickerToMp4(webpBuffer, audioBuffer) {
             } catch (__) { continue }
           }
           if (!fs.existsSync(outPng) || fs.statSync(outPng).size < 40) continue
-          const dur = Math.max(40, Math.min(fr.duration || 100, 500))
+          // durationMs (no "duration"): antes siempre caía en 100ms × 24 ≈ 2s
+          const dur = Math.max(20, Math.min(Number(fr.durationMs) || 100, 2000))
           totalMs += dur
           composed.push({ path: outPng, dur })
           if (fr.dispose === 1) canvasPath = canvas0
           else canvasPath = outPng
         }
         if (composed.length) {
-          // Una sola reproducción de los frames (sin bucles artificiales)
           const naturalSec = Math.max(0.2, totalMs / 1000)
           const durSec = Math.min(maxDur, Math.max(0.4, naturalSec))
           const listFile = path.join(framesDir, 'list.txt')
@@ -1312,15 +1265,52 @@ async function stickerToMp4(webpBuffer, audioBuffer) {
           args.push(
             '-t', String(durSec),
             '-vf', `scale=${cw}:${ch}:flags=fast_bilinear,format=yuv420p`,
-            '-r', '12',
+            '-r', '15',
             '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '28', '-pix_fmt', 'yuv420p',
             '-movflags', '+faststart'
           )
           if (audioPath) args.push('-c:a', 'aac', '-b:a', '96k', '-shortest')
           args.push(salida)
-          await runFfmpeg(args, 90000)
+          await runFfmpeg(args, 120000)
           if (validOutput()) return readOutput()
         }
+      }
+    } catch (e) {
+      lastError = e.message || String(e)
+      safeUnlink(salida)
+    }
+
+    // === 3) estático → video corto ===
+    try {
+      let gotPng = false
+      try {
+        await runBin('dwebp', [inputWebp, '-o', pngPath], 15000)
+        gotPng = fs.existsSync(pngPath) && fs.statSync(pngPath).size > 40
+      } catch (_) {}
+      if (!gotPng) {
+        await runFfmpeg([
+          '-y', '-hide_banner', '-loglevel', 'error',
+          '-i', inputWebp, '-frames:v', '1', '-update', '1', pngPath
+        ], 15000)
+        gotPng = fs.existsSync(pngPath) && fs.statSync(pngPath).size > 40
+      }
+      if (gotPng) {
+        const stillDur = audioPath ? Math.min(maxDur, Math.max(2, targetDur)) : 2
+        const args = ['-y', '-hide_banner', '-loglevel', 'error', '-loop', '1', '-i', pngPath]
+        if (audioPath) args.push('-i', audioPath)
+        args.push('-map', '0:v:0')
+        if (audioPath) args.push('-map', '1:a:0?')
+        else args.push('-an')
+        args.push(
+          '-t', String(stillDur),
+          '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2:flags=fast_bilinear,format=yuv420p',
+          '-r', '12', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '28', '-pix_fmt', 'yuv420p',
+          '-movflags', '+faststart'
+        )
+        if (audioPath) args.push('-c:a', 'aac', '-b:a', '96k', '-shortest')
+        args.push(salida)
+        await runFfmpeg(args, 30000)
+        if (validOutput()) return readOutput()
       }
     } catch (e) {
       lastError = e.message || String(e)
@@ -1880,7 +1870,7 @@ _Solo el dueño del bot_
 ━━ STICKERS ━━
 ▸ */s-duracion* <s> — duración máx. de stickers animados: *${config.STICKER_DURATION}s*
 ▸ */limite* on|off — límite de stickers por usuario (anti-abuso)
-▸ */stname* Nombre | Autor — nombre y autor del pack de stickers
+▸ */stname* "Pack" "Autor" — nombre y autor del pack (con comillas)
 ▸ */setaviso* <jid> — chat donde avisar online/offline del bot
 
 ━━ MODERACIÓN ━━
@@ -2840,22 +2830,44 @@ if (cmd === '/cbsticker' || cmd === '/cdsticker' || cmd === '/cdstickers') {
           await sock.sendMessage(jid, { text: config.t('vip_only') }, { quoted: msg })
           return
         }
-        // /stname Nombre | Autor
+        // /stname "Pack" "Autor"  ·  /stname Pack | Autor  ·  /stname Pack Autor
         let resto = texto.replace(/^\/stname\s*/i, '').trim()
 
         if (!resto) {
           await sock.sendMessage(jid, {
-            text: `Pack: *${config.packName}*\nAutor: *${config.packAuthor}*\n\nUso: /stname Nombre | Autor`
+            text: `Pack: *${config.packName}*\nAutor: *${config.packAuthor || '—'}*\n\n` +
+              'Uso (recomendado con comillas):\n' +
+              '• `/stname "Tavik Bot" "Stickers"`\n' +
+              '• `/stname Tavik Bot | Stickers`\n' +
+              '• `/stname Nombre | Autor`'
           }, { quoted: msg })
           return
         }
         let packPart = ''
         let authorPart = ''
-        if (resto.includes('|')) {
+
+        // 1) Comillas: /stname "Pack name" "Author name"
+        const quoted = []
+        const reQuote = /"([^"]*)"|'([^']*)'/g
+        let m
+        while ((m = reQuote.exec(resto)) !== null) {
+          quoted.push((m[1] !== undefined ? m[1] : m[2]).trim())
+        }
+        if (quoted.length >= 2) {
+          packPart = quoted[0]
+          authorPart = quoted[1]
+        } else if (quoted.length === 1) {
+          packPart = quoted[0]
+          // resto sin la comilla como posible autor
+          const without = resto.replace(/"([^"]*)"|'([^']*)'/, '').trim()
+          if (without) authorPart = without.replace(/^[|]+|[|]+$/g, '').trim()
+        } else if (resto.includes('|')) {
+          // 2) Separador |
           const partes = resto.split('|').map(p => p.trim())
           packPart = partes[0] || ''
-          authorPart = partes[1] || ''
+          authorPart = partes.slice(1).join(' | ').trim()
         } else {
+          // 3) Primer palabra = pack, resto = autor (legacy)
           const sp = resto.split(/\s+/)
           if (sp.length >= 2) {
             packPart = sp[0]
@@ -2864,8 +2876,13 @@ if (cmd === '/cbsticker' || cmd === '/cdsticker' || cmd === '/cdstickers') {
             packPart = resto
           }
         }
-        if (packPart) config.packName = packPart.slice(0, 32)
-        if (authorPart) config.packAuthor = authorPart.slice(0, 32)
+
+        // Quitar comillas residuales
+        packPart = String(packPart || '').replace(/^["']|["']$/g, '').trim()
+        authorPart = String(authorPart || '').replace(/^["']|["']$/g, '').trim()
+
+        if (packPart) config.packName = packPart.slice(0, 64)
+        if (authorPart) config.packAuthor = authorPart.slice(0, 64)
         config.saveSettings()
         await sock.sendMessage(jid, {
           text: `Pack actualizado\n*${config.packName}* · ${config.packAuthor || '(sin autor)'}`
