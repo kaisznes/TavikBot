@@ -1121,18 +1121,36 @@ async function stickerToMp4(webpBuffer, audioBuffer) {
     return result
   }
   let lastError = ''
-  // Duración objetivo del MP4 (antes muchos salían en ~2s por el loop del webp)
-  const maxDur = Math.max(4, Math.min(Number(config.STICKER_DURATION) || 8, 30))
+  // Tope de seguridad (no rellenar con bucles: se usa la duración natural del sticker)
+  const maxDur = Math.max(3, Math.min(Number(config.STICKER_DURATION) || 8, 30))
+
+  // Duración real del webp animado (suma de ANMF). Sin esto ffmpeg a veces corta o loopea mal.
+  let naturalDur = 0
+  let parsedAnim = null
+  try {
+    parsedAnim = extractAnimatedWebpFrames(fs.readFileSync(inputWebp))
+    if (parsedAnim && parsedAnim.frames && parsedAnim.frames.length) {
+      naturalDur = parsedAnim.frames.reduce((acc, fr) => acc + Math.max(20, fr.durationMs || 100), 0) / 1000
+    }
+  } catch (_) {}
+
+  // Una sola reproducción: duración natural (o audio si es más largo). Sin rellenar con repeticiones.
+  let targetDur = naturalDur > 0.15 ? naturalDur : 0
+  if (audioPath) {
+    // Si hay audio, al menos cubrir un poco; el -shortest ajustará
+    if (targetDur < 0.5) targetDur = Math.min(maxDur, 3)
+  }
+  if (targetDur <= 0) targetDur = 2 // estático o duración desconocida
+  targetDur = Math.min(maxDur, Math.max(0.4, targetDur))
 
   const even = (n) => Math.max(2, n - (n % 2))
 
   try {
-    // === 1) ffmpeg directo (rápido) — prioridad ===
-    // Varias variantes: algunos builds de ffmpeg en Termux ignoran -stream_loop en webp
-    const tryDirect = async (extraInputArgs, extraOutputArgs) => {
+    // === 1) ffmpeg directo, UNA sola pasada (sin stream_loop / sin filtro loop) ===
+    try {
       const args = [
         '-y', '-hide_banner', '-loglevel', 'error',
-        ...extraInputArgs,
+        '-ignore_loop', '1', // no repetir el webp aunque el archivo diga loop infinito
         '-i', inputWebp
       ]
       if (audioPath) args.push('-i', audioPath)
@@ -1140,36 +1158,21 @@ async function stickerToMp4(webpBuffer, audioBuffer) {
       if (audioPath) args.push('-map', '1:a:0?')
       else args.push('-an')
       args.push(
-        '-t', String(maxDur),
+        '-t', String(targetDur),
         '-vf', 'fps=12,scale=trunc(iw/2)*2:trunc(ih/2)*2:flags=fast_bilinear,format=yuv420p',
         '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '26', '-pix_fmt', 'yuv420p',
-        '-movflags', '+faststart',
-        ...extraOutputArgs
+        '-movflags', '+faststart'
       )
-      if (audioPath) {
-        args.push('-c:a', 'aac', '-b:a', '96k', '-shortest')
-      }
+      if (audioPath) args.push('-c:a', 'aac', '-b:a', '96k', '-shortest')
       args.push(salida)
       await runFfmpeg(args, 60000)
-      return validOutput()
-    }
-
-    try {
-      // 1a) loop infinito + duración fija (ideal)
-      if (await tryDirect(['-stream_loop', '-1', '-ignore_loop', '0'], [])) return readOutput()
+      if (validOutput()) return readOutput()
     } catch (e) {
       lastError = e.message || String(e)
       safeUnlink(salida)
     }
     try {
-      // 1b) sin ignore_loop (algunos ffmpeg antiguos)
-      if (await tryDirect(['-stream_loop', '-1'], [])) return readOutput()
-    } catch (e) {
-      lastError = e.message || String(e)
-      safeUnlink(salida)
-    }
-    try {
-      // 1c) filtro loop explícito (más compatible en Termux)
+      // 1b) sin ignore_loop (algunos builds)
       const args = [
         '-y', '-hide_banner', '-loglevel', 'error',
         '-i', inputWebp
@@ -1179,8 +1182,8 @@ async function stickerToMp4(webpBuffer, audioBuffer) {
       if (audioPath) args.push('-map', '1:a:0?')
       else args.push('-an')
       args.push(
-        '-t', String(maxDur),
-        '-vf', 'loop=loop=-1:size=1000:start=0,setpts=N/(12*TB),fps=12,scale=trunc(iw/2)*2:trunc(ih/2)*2:flags=fast_bilinear,format=yuv420p',
+        '-t', String(targetDur),
+        '-vf', 'fps=12,scale=trunc(iw/2)*2:trunc(ih/2)*2:flags=fast_bilinear,format=yuv420p',
         '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '26', '-pix_fmt', 'yuv420p',
         '-movflags', '+faststart'
       )
@@ -1193,7 +1196,7 @@ async function stickerToMp4(webpBuffer, audioBuffer) {
       safeUnlink(salida)
     }
 
-    // === 2) un solo frame → video corto (muy rápido para estáticos) ===
+    // === 2) un solo frame → video corto (estáticos) ===
     try {
       let gotPng = false
       try {
@@ -1208,18 +1211,19 @@ async function stickerToMp4(webpBuffer, audioBuffer) {
         gotPng = fs.existsSync(pngPath) && fs.statSync(pngPath).size > 40
       }
       if (gotPng) {
+        const stillDur = audioPath ? Math.min(maxDur, Math.max(targetDur, 2)) : Math.min(2.5, targetDur || 2)
         const args = ['-y', '-hide_banner', '-loglevel', 'error', '-loop', '1', '-i', pngPath]
         if (audioPath) args.push('-i', audioPath)
         args.push('-map', '0:v:0')
         if (audioPath) args.push('-map', '1:a:0?')
         else args.push('-an')
         args.push(
-          '-t', String(maxDur),
+          '-t', String(stillDur),
           '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2:flags=fast_bilinear,format=yuv420p',
           '-r', '12', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '28', '-pix_fmt', 'yuv420p',
           '-movflags', '+faststart'
         )
-        if (audioPath) args.push('-c:a', 'aac', '-b:a', '96k')
+        if (audioPath) args.push('-c:a', 'aac', '-b:a', '96k', '-shortest')
         args.push(salida)
         await runFfmpeg(args, 30000)
         if (validOutput()) return readOutput()
@@ -1286,16 +1290,14 @@ async function stickerToMp4(webpBuffer, audioBuffer) {
           else canvasPath = outPng
         }
         if (composed.length) {
-          // Repetir la secuencia de frames hasta alcanzar maxDur (evita videos de ~2s)
+          // Una sola reproducción de los frames (sin bucles artificiales)
           const naturalSec = Math.max(0.2, totalMs / 1000)
-          const loopsNeeded = Math.max(1, Math.ceil(maxDur / naturalSec))
+          const durSec = Math.min(maxDur, Math.max(0.4, naturalSec))
           const listFile = path.join(framesDir, 'list.txt')
           const lines = []
-          for (let L = 0; L < loopsNeeded; L++) {
-            for (const c of composed) {
-              lines.push(`file '${c.path}'`)
-              lines.push(`duration ${c.dur / 1000}`)
-            }
+          for (const c of composed) {
+            lines.push(`file '${c.path}'`)
+            lines.push(`duration ${c.dur / 1000}`)
           }
           lines.push(`file '${composed[composed.length - 1].path}'`)
           fs.writeFileSync(listFile, lines.join('\n'))
@@ -1308,7 +1310,7 @@ async function stickerToMp4(webpBuffer, audioBuffer) {
           if (audioPath) args.push('-map', '1:a:0?')
           else args.push('-an')
           args.push(
-            '-t', String(maxDur),
+            '-t', String(durSec),
             '-vf', `scale=${cw}:${ch}:flags=fast_bilinear,format=yuv420p`,
             '-r', '12',
             '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '28', '-pix_fmt', 'yuv420p',
