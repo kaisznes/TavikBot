@@ -54,7 +54,7 @@ Detalle: */ayuda s*""",
 {_line('*/yt* <link>', 'YouTube')}
 {_line('*/x* · */tw* <link>', 'X / Twitter')}
 {_line('*/pin* <link>', 'Pinterest')}
-{_line('*/dl* <link>', 'descarga generica')}
+{_line('*/dl* · */vd* <link>', 'descarga generica (multi-plataforma)')}
 {_line('*/vdmp3* · */mp3*', 'video → MP3')}
 {_line('*/tts* <texto>', 'texto a voz')}
 {_line('*/revelar* · */ver*', 'revelar una sola vista')}""",
@@ -145,6 +145,7 @@ Las propuestas expiran en 2 minutos""",
 {_line('*/proyectarse*', 'proyectarse')}
 {_line('*/insultar*', 'insulto random')}
 {_line('*/piropear*', 'piropear')}
+{_line('*/coquetear*', 'coquetear')}
 {_line('*/verdad*', 'verdad')}
 {_line('*/reto*', 'reto')}""",
 
@@ -157,6 +158,8 @@ Las propuestas expiran en 2 minutos""",
 {_line('*/abrir* · */cerrar*', 'abrir o cerrar el grupo')}
 {_line('*/kick* @user', 'expulsar miembro')}
 {_line('*/limpiar* [n]', 'borrar mensajes del bot')}
+{_line('*/dameadmin*', 'pedir admin (si el bot es admin)')}
+{_line('*/redes* · */social*', 'redes del bot / grupo')}
 
 El bot y tu debeis ser administradores""",
 
@@ -191,7 +194,7 @@ def get_menu(kind, category="", bot_name="TAVIK BOT"):
 {_line('*/menu-admin*', 'solo dueno')}
 {_line('*/estado*', 'estado del bot')}
 
-v3.4.2
+v3.4.4
 Ayuda: */ayuda <comando>*"""
 
     if kind == "category":
@@ -227,7 +230,7 @@ Ayuda: */ayuda <comando>*"""
 {_line('*/yt* <link>', 'YouTube')}
 {_line('*/x* · */tw* <link>', 'X / Twitter')}
 {_line('*/pin* <link>', 'Pinterest')}
-{_line('*/dl* <link>', 'descarga generica')}
+{_line('*/dl* · */vd* <link>', 'descarga generica (multi-plataforma)')}
 {_line('*/vdmp3* · */mp3*', 'video → MP3')}
 {_line('*/tts* <texto>', 'texto a voz')}
 {_line('*/revelar* · */ver*', 'revelar una sola vista')}
@@ -310,6 +313,7 @@ Ayuda: */ayuda <comando>*"""
 {_line('*/proyectarse*', 'proyectarse')}
 {_line('*/insultar*', 'insulto random')}
 {_line('*/piropear*', 'piropear')}
+{_line('*/coquetear*', 'coquetear')}
 {_line('*/verdad*', 'verdad')}
 {_line('*/reto*', 'reto')}
 
@@ -321,6 +325,8 @@ Ayuda: */ayuda <comando>*"""
 {_line('*/abrir* · */cerrar*', 'abrir o cerrar grupo')}
 {_line('*/kick* @user', 'expulsar miembro')}
 {_line('*/limpiar* [n]', 'borrar mensajes del bot')}
+{_line('*/dameadmin*', 'pedir admin (si el bot es admin)')}
+{_line('*/redes* · */social*', 'redes del bot / grupo')}
 
 {_h('SEGURIDAD')}
 {_line('*/mod*', 'estado de moderacion')}
@@ -329,7 +335,7 @@ Ayuda: */ayuda <comando>*"""
 {_line('*/banear* on|off', 'expulsion por spam')}
 {_line('*/estado*', 'resumen del bot')}
 
-v3.4.2 · */ayuda <comando>*
-Admin: */menu-admin*"""
+v3.4.4 · */ayuda <comando>*
+Admin: */menu-admin* (solo dueño)"""
 
     return "Usa */menu*."
