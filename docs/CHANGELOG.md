@@ -1,5 +1,13 @@
 # Changelog
 
+## v3.4.4 (admin menu, cooldown visible, stmp4 duración, categorías)
+
+- `/menuadmin`: cada comando con descripción clara de lo que hace.
+- Cooldown: al bloquear envía texto con segundos restantes (no solo ⏰); `/ownercd on` + modos 3–4 se notan de verdad.
+- `/stmp4`: varios intentos de loop en ffmpeg + repetición de frames para no quedar en ~2 s; duración según `/s-duracion`.
+- Vinculación: preferencia QR/código sobrevive al reinicio; si pediste QR y no llega, cae a código numérico; mensaje aclara que el código solo puede verse en Termux mientras no hay sesión.
+- Menús de usuario: añadidos `/vd`, `/coquetear`, `/dameadmin`, `/redes` en sus categorías. Admin solo en `/menuadmin`.
+
 ## v3.4.1 (menús completos, velocidad, vinculación, settings)
 
 - Menús **admin** y **estado** rediseñados al mismo estilo limpio (sin cajas rotas).
