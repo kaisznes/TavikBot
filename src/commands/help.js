@@ -276,7 +276,15 @@ También: /menua`,
 1 · Rápido
 2 · Normal
 3 · Estricto (uno tras otro)
-4 · Máximo (tiempos personalizables con /cbsticker y /cdmsj)`,
+4 · Máximo (tiempos personalizables con /cbsticker y /cdmsj)
+
+Con */ownercd on* el dueño también recibe la espera (y un mensaje con los segundos restantes).`,
+
+  ownercd: `*/ownercd on|off* — Activa o desactiva el cooldown para el dueño (solo dueño).
+
+Con ON te aplican las mismas esperas que a los miembros.
+Úsalo con */cooldown 3* o */cooldown 4* para notar la espera.
+Alias: /owner-cd · /testcd`,
 
   cbsticker: `*/cbsticker <segundos>* — En modo cooldown 4, segundos mínimos entre stickers (solo dueño).
 Alias: /cdsticker`,
