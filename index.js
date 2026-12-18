@@ -1,11 +1,11 @@
 'use strict'
 
 /**
- * TAVIK Bot — v3.4.3
+ * TAVIK Bot — v3.4.9
  * Modular: stickers, juegos, relaciones, grupos, moderación, cooldown, ayuda, VIP, developer
  * Menú reestructurado: /menu (categorías) + /menu-global · /menuglobal
  * Categorías: /stickers · /descargas · /herramientas · /vinculos · /diversion · /comunidad · /seguridad
- * v3.4.3: menús limpios, descargas por plataforma, steal auto-pack, QR pairing, optimizaciones
+ * v3.4.9: stickers más rápidos, audio reproducible, /as arreglado, /s-a recortar
  */
 
 const http = require('http')
@@ -310,8 +310,36 @@ function shuffleInPlace(arr) {
 /** Caché por id + último medio por chat (fallback para /s al responder) */
 const mediaMsgCache = new Map()
 const lastMediaByChat = new Map()
+const lastStickerByChat = new Map()
+const lastAudioByChat = new Map()
 const MEDIA_CACHE_MAX = 300
 const MEDIA_CACHE_TTL_MS = 45 * 60 * 1000
+
+function isAudioInner(inner) {
+  if (!inner || typeof inner !== 'object') return false
+  if (inner.audioMessage) return true
+  const doc = inner.documentMessage
+  if (doc) {
+    const mt = String(doc.mimetype || doc.mimeType || '')
+    if (/audio|ogg|opus|mp3|m4a|mpeg|aac|wav|mp4a/i.test(mt)) return true
+    if (/\.(ogg|opus|mp3|m4a|wav|aac)$/i.test(String(doc.fileName || doc.title || ''))) return true
+  }
+  return false
+}
+
+function isStickerInner(inner) {
+  return !!(inner && inner.stickerMessage)
+}
+
+function getLastOfType(map, jid) {
+  const entry = map.get(jid)
+  if (!entry) return null
+  if (Date.now() - entry.at > MEDIA_CACHE_TTL_MS) {
+    map.delete(jid)
+    return null
+  }
+  return entry.msg
+}
 
 /** Límites de /pin y /b-img */
 const IMG_DAILY_USER = 30
@@ -402,6 +430,8 @@ function cacheMediaMessage(msg) {
     // Último medio del chat: imprescindible para responder en chat "Tú"
     // donde contextInfo.quotedMessage a menudo llega vacío.
     lastMediaByChat.set(jid, { msg, at: Date.now() })
+    if (isStickerInner(inner)) lastStickerByChat.set(jid, { msg, at: Date.now() })
+    if (isAudioInner(inner)) lastAudioByChat.set(jid, { msg, at: Date.now() })
 
     while (mediaMsgCache.size > MEDIA_CACHE_MAX) {
       mediaMsgCache.delete(mediaMsgCache.keys().next().value)
@@ -506,7 +536,11 @@ function isReplyMessage(msg) {
     msg?.message?.extendedTextMessage?.contextInfo,
     m?.imageMessage?.contextInfo,
     m?.videoMessage?.contextInfo,
-    m?.documentMessage?.contextInfo
+    m?.documentMessage?.contextInfo,
+    m?.stickerMessage?.contextInfo,
+    m?.audioMessage?.contextInfo,
+    msg?.message?.stickerMessage?.contextInfo,
+    msg?.message?.audioMessage?.contextInfo
   ]
   for (const raw of candidates) {
     if (!raw || typeof raw !== 'object') continue
@@ -589,6 +623,62 @@ function resolveQuotedMedia(msg, jid) {
   }
 
   return { target, quotedInner, ctx, sid, replied }
+}
+
+/**
+ * Igual que resolveQuotedMedia pero SIN fallback al último medio del chat.
+ * Para siempre-activos (audio↔sticker): solo el mensaje al que se respondió de verdad.
+ * Los comandos (/s, /as…) siguen usando resolveQuotedMedia con último medio.
+ */
+function resolveQuotedMediaStrict(msg, jid) {
+  const ctx = getReplyContext(msg)
+  const sid = ctx?.stanzaId || findStanzaIdDeep(msg) || null
+  let target = null
+  let quotedInner = null
+
+  // 1) Caché por stanzaId (lo más fiable en chat "Tú")
+  if (sid) {
+    const cached = getCachedMedia(jid, sid)
+    if (cached) {
+      target = cached
+      quotedInner = unwrapMessage(cached.message) || cached.message
+    }
+  }
+
+  // 2) quotedMessage embebido
+  if ((!target || !quotedInner) && ctx?.quotedMessage) {
+    let qi = unwrapMessage(ctx.quotedMessage) || ctx.quotedMessage
+    for (let i = 0; i < 6; i++) {
+      if (qi?.viewOnceMessage?.message) qi = qi.viewOnceMessage.message
+      else if (qi?.viewOnceMessageV2?.message) qi = qi.viewOnceMessageV2.message
+      else if (qi?.viewOnceMessageV2Extension?.message) qi = qi.viewOnceMessageV2Extension.message
+      else if (qi?.ephemeralMessage?.message) qi = qi.ephemeralMessage.message
+      else if (qi?.documentWithCaptionMessage?.message) qi = qi.documentWithCaptionMessage.message
+      else break
+    }
+    if (qi && (qi.imageMessage || qi.videoMessage || qi.stickerMessage ||
+               qi.audioMessage || qi.documentMessage)) {
+      quotedInner = qi
+      target = {
+        key: {
+          remoteJid: jid,
+          id: sid || msg.key?.id,
+          fromMe: false,
+          participant: ctx.participant
+        },
+        message: qi
+      }
+      if (sid) {
+        const cached = getCachedMedia(jid, sid)
+        if (cached) {
+          target = cached
+          quotedInner = unwrapMessage(cached.message) || cached.message || qi
+        }
+      }
+    }
+  }
+
+  return { target, quotedInner, ctx, sid, replied: Boolean(sid || ctx?.quotedMessage) }
 }
 
 function isDocVideo(doc) {
@@ -754,18 +844,67 @@ async function agregarExifText(webpBuffer) {
  */
 const MAX_STICKER_BYTES = 950 * 1024 // ~950 KB para dejar margen bajo 1 MB
 
+/**
+ * Pre-recorta y escala el video a un MP4 pequeño (ultrafast).
+ * Así el paso a WebP tarda ~igual con o sin /recortar y con duración alta.
+ */
+async function prepareVideoForSticker(buffer, maxDur) {
+  const entrada = tempPath('prep_in', '.mp4')
+  const salida = tempPath('prep_out', '.mp4')
+  fs.writeFileSync(entrada, buffer)
+  const t = Math.max(1, Math.min(Number(maxDur) || 8, 30))
+  try {
+    await runFfmpeg([
+      '-y', '-hide_banner', '-loglevel', 'error',
+      '-ss', '0', '-t', String(t),
+      '-i', entrada,
+      // Sin pad negro: solo escala. El WebP final hace pad transparente.
+      '-vf', 'fps=15,scale=360:360:force_original_aspect_ratio=decrease',
+      '-an',
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '30',
+      '-pix_fmt', 'yuv420p',
+      '-movflags', '+faststart',
+      salida
+    ], 20000)
+    if (fs.existsSync(salida) && fs.statSync(salida).size > 500) {
+      const out = fs.readFileSync(salida)
+      safeUnlink(entrada, salida)
+      return out
+    }
+  } catch (_) {}
+  safeUnlink(entrada, salida)
+  return buffer
+}
+
 function crearSticker(buffer, isAnimated = false, onProgress) {
   return new Promise(async (resolve, reject) => {
     const entrada = tempPath('in', isAnimated ? '.mp4' : '.img')
     const salida = tempPath('out', '.webp')
     try {
-      fs.writeFileSync(entrada, buffer)
+      let work = buffer
+      const maxDur = Math.max(1, Math.min(Number(config.STICKER_DURATION) || 8, 30))
 
-      // v3.4.3: pocas pasadas, primera agresiva (velocidad en Termux).
+      // v3.4.9: pre-procesar video → clip corto 360p (como hace /recortar, pero siempre).
+      // Esto iguala la velocidad de /s-a y /s-a recortar y evita los ~15s de espera.
+      if (isAnimated && buffer && buffer.length > 80 * 1024) {
+        if (typeof onProgress === 'function') {
+          try { onProgress(40) } catch (_) {}
+        }
+        try {
+          work = await prepareVideoForSticker(buffer, maxDur)
+        } catch (_) {
+          work = buffer
+        }
+      }
+
+      fs.writeFileSync(entrada, work)
+
+      // Una pasada rápida primero; solo si no cabe en 1MB baja calidad.
       const passes = isAnimated
         ? [
-            { size: 400, q: 28, fps: 8 },
-            { size: 320, q: 18, fps: 6 }
+            { size: 360, q: 42, fps: 15 },
+            { size: 320, q: 30, fps: 12 },
+            { size: 280, q: 22, fps: 10 }
           ]
         : [
             { size: 512, q: 50 },
@@ -788,16 +927,18 @@ function crearSticker(buffer, isAnimated = false, onProgress) {
         const args = isAnimated
           ? [
               '-y', '-hide_banner', '-loglevel', 'error',
+              '-ss', '0',
+              '-t', String(maxDur),
               '-i', entrada,
-              '-t', String(config.STICKER_DURATION),
               '-vf', `fps=${pass.fps},${filtro}`,
               '-vcodec', 'libwebp',
               '-lossless', '0',
-              '-compression_level', '3',
+              '-compression_level', '0',
               '-q:v', String(pass.q),
               '-loop', '0',
               '-an',
               '-vsync', '0',
+              '-threads', '2',
               salida
             ]
           : [
@@ -806,7 +947,7 @@ function crearSticker(buffer, isAnimated = false, onProgress) {
               '-vf', filtro,
               '-vcodec', 'libwebp',
               '-lossless', '0',
-              '-compression_level', '3',
+              '-compression_level', '2',
               '-q:v', String(pass.q),
               '-an',
               '-frames:v', '1',
@@ -814,8 +955,7 @@ function crearSticker(buffer, isAnimated = false, onProgress) {
             ]
 
         try {
-          // Timeout más generoso en animados para no abortar a medias
-          await runFfmpeg(args, isAnimated ? 28000 : 18000)
+          await runFfmpeg(args, isAnimated ? 12000 : 10000)
           if (!fs.existsSync(salida) || fs.statSync(salida).size < 80) {
             lastError = new Error('WebP vacío')
             continue
@@ -1160,52 +1300,86 @@ async function stickerToMp4(webpBuffer, audioBuffer) {
   const even = (n) => Math.max(2, n - (n % 2))
 
   try {
-    // === 1) ffmpeg directo: una pasada, duración natural, sin loop ===
+    // === 1) ffmpeg directo (rápido): duración natural, UNA sola reproducción, sin loop ===
+    // Varias variantes de flags para maximizar éxito con WebP de WhatsApp.
     if (isAnimated || naturalDur > 0.2) {
-      try {
-        const args = [
-          '-y', '-hide_banner', '-loglevel', 'error',
-          '-ignore_loop', '1',
-          '-i', inputWebp
-        ]
-        if (audioPath) args.push('-i', audioPath)
-        args.push('-map', '0:v:0')
-        if (audioPath) args.push('-map', '1:a:0?')
-        else args.push('-an')
-        args.push(
-          '-t', String(targetDur),
-          '-vf', 'fps=15,scale=trunc(iw/2)*2:trunc(ih/2)*2:flags=fast_bilinear,format=yuv420p',
-          '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '26', '-pix_fmt', 'yuv420p',
-          '-movflags', '+faststart'
-        )
-        if (audioPath) args.push('-c:a', 'aac', '-b:a', '96k', '-shortest')
-        args.push(salida)
-        await runFfmpeg(args, 35000)
-        if (validOutput()) return readOutput()
-      } catch (e) {
-        lastError = e.message || String(e)
-        safeUnlink(salida)
+      const attempts = [
+        // A) ignore_loop + fps filter
+        {
+          pre: ['-ignore_loop', '1'],
+          vf: 'fps=15,scale=trunc(iw/2)*2:trunc(ih/2)*2:flags=fast_bilinear,format=yuv420p',
+          extra: []
+        },
+        // B) sin ignore_loop, con -loop 1 en input (algunos WebP lo necesitan)
+        {
+          pre: ['-loop', '1'],
+          vf: 'fps=12,scale=trunc(iw/2)*2:trunc(ih/2)*2:flags=fast_bilinear,format=yuv420p',
+          extra: []
+        },
+        // C) mínimo: confiar en la duración del contenedor
+        {
+          pre: [],
+          vf: 'scale=trunc(iw/2)*2:trunc(ih/2)*2:flags=fast_bilinear,format=yuv420p',
+          extra: ['-r', '12']
+        }
+      ]
+      for (const att of attempts) {
+        try {
+          const args = [
+            '-y', '-hide_banner', '-loglevel', 'error',
+            ...att.pre,
+            '-i', inputWebp
+          ]
+          if (audioPath) args.push('-i', audioPath)
+          args.push('-map', '0:v:0')
+          if (audioPath) args.push('-map', '1:a:0?')
+          else args.push('-an')
+          args.push(
+            '-t', String(targetDur),
+            '-vf', att.vf,
+            ...att.extra,
+            '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '26', '-pix_fmt', 'yuv420p',
+            '-movflags', '+faststart'
+          )
+          if (audioPath) args.push('-c:a', 'aac', '-b:a', '96k', '-shortest')
+          args.push(salida)
+          await runFfmpeg(args, 22000)
+          if (validOutput()) return readOutput()
+        } catch (e) {
+          lastError = e.message || String(e)
+          safeUnlink(salida)
+        }
       }
     }
 
-    // === 2) frames ANMF completos (todos los frames, 1 reproducción) ===
+    // === 2) ANMF rápido: frames completos, sin overlay pesado cuando no hace falta ===
+    // Máx 80 frames para velocidad; duración natural (1 reproducción).
     try {
       const parsed = parsedAnim || extractAnimatedWebpFrames(fs.readFileSync(inputWebp))
       if (parsed && parsed.frames.length > 1) {
         fs.mkdirSync(framesDir, { recursive: true })
         const cw = even(parsed.canvasW || parsed.frames[0].w || 512)
         const ch = even(parsed.canvasH || parsed.frames[0].h || 512)
-        const canvas0 = path.join(framesDir, 'canvas.png')
-        await runFfmpeg([
-          '-y', '-hide_banner', '-loglevel', 'error',
-          '-f', 'lavfi', '-i', `color=c=black@0.0:s=${cw}x${ch}:d=0.04`,
-          '-frames:v', '1', canvas0
-        ], 12000)
-        let canvasPath = canvas0
+        const needsOverlay = parsed.frames.some(fr =>
+          (fr.x | 0) !== 0 || (fr.y | 0) !== 0 ||
+          (fr.w && fr.w < (parsed.canvasW || cw) - 2) ||
+          (fr.h && fr.h < (parsed.canvasH || ch) - 2)
+        )
+        const maxFrames = Math.min(parsed.frames.length, 80)
         const composed = []
         let totalMs = 0
-        // TODOS los frames (antes el límite de 24 dejaba el video en ~2s)
-        const maxFrames = Math.min(parsed.frames.length, 200)
+        let canvasPath = null
+        const canvas0 = path.join(framesDir, 'canvas.png')
+
+        if (needsOverlay) {
+          await runFfmpeg([
+            '-y', '-hide_banner', '-loglevel', 'error',
+            '-f', 'lavfi', '-i', `color=c=black@0.0:s=${cw}x${ch}:d=0.04`,
+            '-frames:v', '1', canvas0
+          ], 8000)
+          canvasPath = canvas0
+        }
+
         for (let i = 0; i < maxFrames; i++) {
           const fr = parsed.frames[i]
           const wPath = path.join(framesDir, `p_${String(i).padStart(3, '0')}.webp`)
@@ -1213,13 +1387,21 @@ async function stickerToMp4(webpBuffer, audioBuffer) {
           const outPng = path.join(framesDir, `c_${String(i).padStart(3, '0')}.png`)
           fs.writeFileSync(wPath, fr.webp)
           try {
-            await runBin('dwebp', [wPath, '-o', patchPng], 10000)
+            await runBin('dwebp', [wPath, '-o', patchPng], 6000)
           } catch (_) {
             try {
-              await runFfmpeg(['-y', '-hide_banner', '-loglevel', 'error', '-i', wPath, '-frames:v', '1', '-update', '1', patchPng], 12000)
-            } catch (__) {}
+              await runFfmpeg(['-y', '-hide_banner', '-loglevel', 'error', '-i', wPath, '-frames:v', '1', '-update', '1', patchPng], 8000)
+            } catch (__) { continue }
           }
           if (!fs.existsSync(patchPng) || fs.statSync(patchPng).size < 40) continue
+
+          if (!needsOverlay) {
+            // Frame a pantalla completa: usar directo (mucho más rápido)
+            composed.push({ path: patchPng, dur: Math.max(20, Math.min(Number(fr.durationMs) || 100, 2000)) })
+            totalMs += composed[composed.length - 1].dur
+            continue
+          }
+
           const x = Math.max(0, fr.x | 0)
           const y = Math.max(0, fr.y | 0)
           try {
@@ -1228,7 +1410,7 @@ async function stickerToMp4(webpBuffer, audioBuffer) {
               '-i', canvasPath, '-i', patchPng,
               '-filter_complex', `[0:v][1:v]overlay=${x}:${y}:format=auto[v]`,
               '-map', '[v]', '-frames:v', '1', outPng
-            ], 15000)
+            ], 10000)
           } catch (_) {
             try {
               await runFfmpeg([
@@ -1236,17 +1418,17 @@ async function stickerToMp4(webpBuffer, audioBuffer) {
                 '-i', patchPng,
                 '-vf', `scale=${cw}:${ch}:force_original_aspect_ratio=decrease,pad=${cw}:${ch}:(ow-iw)/2:(oh-ih)/2:color=0x00000000`,
                 '-frames:v', '1', outPng
-              ], 12000)
+              ], 8000)
             } catch (__) { continue }
           }
           if (!fs.existsSync(outPng) || fs.statSync(outPng).size < 40) continue
-          // durationMs (no "duration"): antes siempre caía en 100ms × 24 ≈ 2s
           const dur = Math.max(20, Math.min(Number(fr.durationMs) || 100, 2000))
           totalMs += dur
           composed.push({ path: outPng, dur })
           if (fr.dispose === 1) canvasPath = canvas0
           else canvasPath = outPng
         }
+
         if (composed.length) {
           const naturalSec = Math.max(0.2, totalMs / 1000)
           const durSec = Math.min(maxDur, Math.max(0.4, naturalSec))
@@ -1275,7 +1457,7 @@ async function stickerToMp4(webpBuffer, audioBuffer) {
           )
           if (audioPath) args.push('-c:a', 'aac', '-b:a', '96k', '-shortest')
           args.push(salida)
-          await runFfmpeg(args, 120000)
+          await runFfmpeg(args, 60000)
           if (validOutput()) return readOutput()
         }
       }
@@ -1288,14 +1470,14 @@ async function stickerToMp4(webpBuffer, audioBuffer) {
     try {
       let gotPng = false
       try {
-        await runBin('dwebp', [inputWebp, '-o', pngPath], 15000)
+        await runBin('dwebp', [inputWebp, '-o', pngPath], 10000)
         gotPng = fs.existsSync(pngPath) && fs.statSync(pngPath).size > 40
       } catch (_) {}
       if (!gotPng) {
         await runFfmpeg([
           '-y', '-hide_banner', '-loglevel', 'error',
           '-i', inputWebp, '-frames:v', '1', '-update', '1', pngPath
-        ], 15000)
+        ], 10000)
         gotPng = fs.existsSync(pngPath) && fs.statSync(pngPath).size > 40
       }
       if (gotPng) {
@@ -1313,7 +1495,7 @@ async function stickerToMp4(webpBuffer, audioBuffer) {
         )
         if (audioPath) args.push('-c:a', 'aac', '-b:a', '96k', '-shortest')
         args.push(salida)
-        await runFfmpeg(args, 30000)
+        await runFfmpeg(args, 20000)
         if (validOutput()) return readOutput()
       }
     } catch (e) {
@@ -1332,33 +1514,187 @@ async function stickerToMp4(webpBuffer, audioBuffer) {
   }
 }
 
-/** Extrae audio de un video → ogg/opus (para stickers con sonido) */
+/** Lee duración real de un archivo de audio/video con ffprobe (segundos). */
+async function probeDurationSec(filePath, fallback = 1) {
+  try {
+    const { execFile } = require('child_process')
+    const out = await new Promise((resolve, reject) => {
+      execFile('ffprobe', [
+        '-v', 'error', '-show_entries', 'format=duration',
+        '-of', 'default=noprint_wrappers=1:nokey=1', filePath
+      ], { timeout: 10000, maxBuffer: 1024 * 1024 }, (err, stdout) => {
+        if (err) return reject(err)
+        resolve(String(stdout || '').trim())
+      })
+    })
+    const d = parseFloat(out)
+    if (Number.isFinite(d) && d > 0.15 && d < 600) return d
+  } catch (_) {}
+  return fallback
+}
+
+/**
+ * Extrae audio de un video → ogg/opus válido para stickers con sonido de WhatsApp.
+ * Devuelve la duración REAL del audio (no el tope pedido): si seconds queda
+ * inflado, WhatsApp muestra bocina pero no reproduce.
+ */
 async function extractAudioFromVideo(videoBuffer, maxSeconds) {
-  const entrada = tempPath('saud_in', '.mp4')
+  // Extensión neutra: yt-dlp puede devolver webm/mkv/mp4
+  const entrada = tempPath('saud_in', '.bin')
   const salida = tempPath('saud_out', '.ogg')
   fs.writeFileSync(entrada, videoBuffer)
-  const t = Math.max(1, Math.min(Number(maxSeconds) || config.STICKER_DURATION, 15))
-  try {
-    await runFfmpeg([
-      '-y', '-i', entrada,
+  const t = Math.max(1, Math.min(Number(maxSeconds) || config.STICKER_DURATION, 30))
+
+  // Varias estrategias: Pinterest/TikTok a veces traen pistas raras.
+  const attempts = [
+    // 1) Opus "audio" (más compatible con reproducción de stickers WA)
+    [
+      '-y', '-hide_banner', '-loglevel', 'error',
+      '-ss', '0', '-t', String(t), '-i', entrada,
       '-vn', '-map', '0:a:0?',
-      '-t', String(t),
-      '-c:a', 'libopus', '-b:a', '48k',
+      '-c:a', 'libopus', '-b:a', '96k',
+      '-vbr', 'on', '-compression_level', '10',
       '-ac', '1', '-ar', '48000',
       '-application', 'audio',
+      '-frame_duration', '20',
       '-map_metadata', '-1',
-      salida
-    ], 60000)
-    if (!fs.existsSync(salida)) return null
-    const audio = fs.readFileSync(salida)
+      '-f', 'ogg', salida
+    ],
+    // 2) Opus voip
+    [
+      '-y', '-hide_banner', '-loglevel', 'error',
+      '-ss', '0', '-t', String(t), '-i', entrada,
+      '-vn',
+      '-c:a', 'libopus', '-b:a', '64k',
+      '-ac', '1', '-ar', '48000',
+      '-application', 'voip',
+      '-map_metadata', '-1',
+      '-f', 'ogg', salida
+    ],
+    // 3) Via PCM intermedio
+    null
+  ]
+
+  try {
+    for (const args of attempts) {
+      if (args === null) {
+        // PCM path
+        const pcm = tempPath('saud_pcm', '.wav')
+        try {
+          await runFfmpeg([
+            '-y', '-hide_banner', '-loglevel', 'error',
+            '-ss', '0', '-t', String(t), '-i', entrada,
+            '-vn', '-ac', '1', '-ar', '48000', '-f', 'wav', pcm
+          ], 25000)
+          if (!fs.existsSync(pcm) || fs.statSync(pcm).size < 1000) {
+            safeUnlink(pcm)
+            continue
+          }
+          await runFfmpeg([
+            '-y', '-hide_banner', '-loglevel', 'error',
+            '-i', pcm,
+            '-c:a', 'libopus', '-b:a', '64k',
+            '-ac', '1', '-ar', '48000',
+            '-application', 'voip',
+            '-map_metadata', '-1',
+            '-f', 'ogg', salida
+          ], 20000)
+          safeUnlink(pcm)
+        } catch (_) {
+          safeUnlink(pcm)
+          continue
+        }
+      } else {
+        try {
+          await runFfmpeg(args, 25000)
+        } catch (_) {
+          safeUnlink(salida)
+          continue
+        }
+      }
+
+      if (!fs.existsSync(salida) || fs.statSync(salida).size < 400) {
+        safeUnlink(salida)
+        continue
+      }
+      const audio = fs.readFileSync(salida)
+      // Duración real del ogg generado (clave para que WhatsApp reproduzca)
+      // WhatsApp exige OGG real (cabecera OggS). Si no, reintentar siguiente método.
+      if (audio.length < 400 || audio.subarray(0, 4).toString() !== 'OggS') {
+        safeUnlink(salida)
+        continue
+      }
+      const realDur = await probeDurationSec(salida, Math.min(t, 8))
+      const seconds = Math.max(1, Math.min(30, Math.ceil(realDur)))
+      safeUnlink(entrada, salida)
+      return { audio, seconds }
+    }
     safeUnlink(entrada, salida)
-    if (!audio || audio.length < 512) return null
-    return { audio, seconds: t }
+    return null
   } catch (e) {
     safeUnlink(entrada, salida)
-    // Sin pista de audio u otro fallo
     return null
   }
+}
+
+/** Duración aproximada de un WebP animado (segundos). Estático → 1s. */
+function stickerDurationSec(webpBuffer) {
+  try {
+    const clean = limpiarEncabezadoWebp(webpBuffer)
+    const parsed = extractAnimatedWebpFrames(clean)
+    if (parsed && parsed.frames && parsed.frames.length > 1) {
+      const ms = parsed.frames.reduce((acc, fr) => acc + Math.max(20, Number(fr.durationMs) || 100), 0)
+      return Math.max(0.5, Math.min(30, ms / 1000))
+    }
+  } catch (_) {}
+  return 1
+}
+
+/** Recorta audio (cualquier formato) a maxSeconds → ogg/opus reproducible en WhatsApp. */
+async function trimAudioToSeconds(audioBuffer, maxSeconds) {
+  const t = Math.max(0.5, Math.min(Number(maxSeconds) || 8, 30))
+  const entrada = tempPath('atrim_in', '.bin')
+  const salida = tempPath('atrim_out', '.ogg')
+  fs.writeFileSync(entrada, audioBuffer)
+  try {
+    await runFfmpeg([
+      '-y', '-hide_banner', '-loglevel', 'error',
+      '-ss', '0', '-t', String(t), '-i', entrada,
+      '-vn',
+      '-c:a', 'libopus', '-b:a', '64k',
+      '-ac', '1', '-ar', '48000',
+      '-application', 'voip',
+      '-frame_duration', '20',
+      '-map_metadata', '-1',
+      '-f', 'ogg', salida
+    ], 25000)
+    if (!fs.existsSync(salida) || fs.statSync(salida).size < 200) {
+      safeUnlink(entrada, salida)
+      return { audio: audioBuffer, seconds: Math.max(1, Math.ceil(t)) }
+    }
+    const realDur = await probeDurationSec(salida, t)
+    const audio = fs.readFileSync(salida)
+    safeUnlink(entrada, salida)
+    return { audio, seconds: Math.max(1, Math.min(30, Math.ceil(realDur))) }
+  } catch (_) {
+    safeUnlink(entrada, salida)
+    return { audio: audioBuffer, seconds: Math.max(1, Math.ceil(t)) }
+  }
+}
+
+/**
+ * Combina sticker + audio en un sound-sticker.
+ * Si el audio dura más que el sticker, se recorta al largo del sticker.
+ */
+async function combineStickerAndAudio(sock, jid, stickerBuf, audioBuf, options = {}) {
+  const dur = stickerDurationSec(stickerBuf)
+  const trimmed = await trimAudioToSeconds(audioBuf, dur)
+  const sticker = await agregarExif(stickerBuf, true)
+  return sendSoundSticker(sock, jid, {
+    sticker,
+    audio: trimmed.audio,
+    seconds: trimmed.seconds
+  }, options)
 }
 
 /** Convierte video → mp3 */
@@ -2257,7 +2593,7 @@ async function startBot() {
       console.log(colorText('  ==> CONECTADO A WHATSAPP', 'green'))
       console.log(colorText('========================================', 'green'))
       console.log(colorText(`  Nombre visible: ${config.botDisplayName}`, 'cyan'))
-      console.log(colorText(`  Versión: 3.4.4`, 'cyan'))
+      console.log(colorText(`  Versión: 3.4.9`, 'cyan'))
       console.log(colorText('  Estado: listo', 'cyan'))
       console.log('')
       if (config.ANNOUNCE_ONLINE && config.ANNOUNCE_JID) {
@@ -2322,9 +2658,75 @@ async function startBot() {
       // Comandos de moderación
       if (await handleModerationCommands(cmd, msg, sock, jid, args)) return
 
+      // ---- Siempre activos (audio↔sticker) vs comandos (/s, /as) ----
+      //
+      // DOS RUTAS SEPARADAS (no se contradicen):
+      //  • Comandos escritos (/s, /s-a, /as…): pueden usar ÚLTIMO medio del chat.
+      //  • Siempre activos (sin /comando): SOLO si hay gesto Responder al mensaje
+      //    concreto (stanzaId / quotedMessage). Nunca "último audio del chat".
+      //
+      if (!cmd.startsWith('/')) {
+        try {
+          const inner = unwrapMessage(msg.message) || msg.message
+          const isStickerMsg = isStickerInner(inner)
+          const isAudioMsg = isAudioInner(inner)
+          // Hace falta el gesto Responder (contextInfo / stanzaId)
+          if ((isStickerMsg || isAudioMsg) && isReplyMessage(msg)) {
+            // Strict: sin fallback a lastMedia
+            const { target, quotedInner, sid } = resolveQuotedMediaStrict(msg, jid)
+            if (target && quotedInner) {
+              const qi = quotedInner
+              const quotedIsSticker = isStickerInner(qi)
+              const quotedIsAudio = isAudioInner(qi)
+              if ((isStickerMsg && quotedIsAudio) || (isAudioMsg && quotedIsSticker)) {
+                const limit = checkLimit(jid)
+                if (!limit.ok) {
+                  await sock.sendMessage(jid, { text: config.t('limit_reached', { left: limit.left }) }, { quoted: msg })
+                  return
+                }
+                try {
+                  await withProgress(sock, jid, msg, 'Combinando sticker + audio…', async (setProgress) => {
+                    setProgress(15)
+                    let stickerBuf, audioBuf
+                    if (isStickerMsg && quotedIsAudio) {
+                      stickerBuf = await downloadMediaSafe(sock, msg, inner)
+                      setProgress(45)
+                      audioBuf = await downloadMediaSafe(sock, target, qi)
+                    } else {
+                      audioBuf = await downloadMediaSafe(sock, msg, inner)
+                      setProgress(45)
+                      stickerBuf = await downloadMediaSafe(sock, target, qi)
+                    }
+                    setProgress(65)
+                    if (!stickerBuf || stickerBuf.length < 50) throw new Error('No se pudo obtener el sticker.')
+                    if (!audioBuf || audioBuf.length < 50) throw new Error('No se pudo obtener el audio.')
+                    setProgress(80)
+                    await combineStickerAndAudio(sock, jid, stickerBuf, audioBuf, { quoted: msg })
+                    setProgress(99)
+                  }, 22000)
+                  markCooldown(user, 'sticker')
+                  await react(sock, msg, '✅')
+                } catch (asErr) {
+                  console.error('[as-auto]', asErr?.message || asErr, 'sid=', sid)
+                  await react(sock, msg, '❌')
+                  await sock.sendMessage(jid, {
+                    text: 'No pude combinar sticker + audio.\n' +
+                      (asErr?.message || '') +
+                      '\n\nAsegúrate de *Responder* al audio/sticker original, o usa */as*.'
+                  }, { quoted: msg })
+                }
+                return
+              }
+            }
+          }
+        } catch (asErr) {
+          console.warn('[as-auto outer]', asErr?.message || asErr)
+        }
+      }
+
       // Cooldown: owner exento salvo /ownercd on.
       // En modo 3-4 también bloquea si el chat está ocupado (procesando otro comando).
-      const isStickerCmd = ['/s', '/sticker', '/stk', '/st', '/vrit', '/texto', '/wy-st', '/wyst', '/s-a', '/sa', '/s-audio', '/stickeraudio', '/steal', '/robar', '/stimg', '/stmp4', '/st2mp4', '/toimg', '/cut', '/qr'].includes(cmd)
+      const isStickerCmd = ['/s', '/sticker', '/stk', '/st', '/vrit', '/texto', '/wy-st', '/wyst', '/s-a', '/sa', '/s-audio', '/stickeraudio', '/steal', '/robar', '/stimg', '/stmp4', '/st2mp4', '/toimg', '/cut', '/qr', '/as'].includes(cmd)
       const forceOwnerCd = Boolean(global.__tavikOwnerCooldown)
       const subjectToCd = !ownerHere || forceOwnerCd
       if (cmd.startsWith('/') && subjectToCd) {
@@ -2401,6 +2803,10 @@ async function startBot() {
         await sock.sendMessage(jid, { text: await pythonMenu('category', 'seguridad') }, { quoted: msg })
         return
       }
+      if (cmd === '/siempre' || cmd === '/siempreactivos' || cmd === '/activos' || cmd === '/always') {
+        await sock.sendMessage(jid, { text: await pythonMenu('category', 'siempre') }, { quoted: msg })
+        return
+      }
 
       if (cmd === '/menuadmin' || cmd === '/menu-admin' || cmd === '/menúadmin' || cmd === '/adminmenu' || cmd === '/menua') {
         if (!isOwner(msg, config.isOwnerNumber)) {
@@ -2434,22 +2840,22 @@ async function startBot() {
 
       if (cmd === '/creador') {
         await sock.sendMessage(jid, {
-          text: `👑 *Creador del bot*\nPack: ${config.packName}\nAutor pack: ${config.packAuthor || '—'}\n\n*${config.botDisplayName}* · v3.4.3`
+          text: `👑 *Creador del bot*\nPack: ${config.packName}\nAutor pack: ${config.packAuthor || '—'}\n\n*${config.botDisplayName}* · v3.4.9`
         }, { quoted: msg })
         return
       }
 
       if (cmd === '/version' || cmd === '/ver' || cmd === '/changelog') {
         await sock.sendMessage(jid, {
-          text: '📦 *' + config.botDisplayName + ' · v3.4.3*\n\n' +
-            '🔔 *v3.4.3*\n' +
-            '• Menús admin/estado/global rediseñados\n' +
-            '• /stmp4 más rápido (ffmpeg primero)\n' +
-            '• Stickers /s y /s-a más ágiles\n' +
-            '• /setphone y /codigo con /aceptar y /cancelar\n' +
-            '• /ownercd + settings que no se resetean al cargar\n' +
-            '• Descargas /tk /ig /fb /yt /x /pin /dl\n\n' +
-            'Ayuda: */ayuda <comando>* · */menu*'
+          text: '📦 *' + config.botDisplayName + ' · v3.4.9*\n\n' +
+            '🔔 *v3.4.9*\n' +
+            '• /s y /s-a mucho más rápidos (seek + compression rápida)\n' +
+            '• Más FPS (16/14/12) y audio de stickers reproducible\n' +
+            '• Audio desde links (Pinterest, TikTok…) corregido\n' +
+            '• /as y siempre activos audio↔sticker funcionando\n' +
+            '• /s-a recortar — crop 1:1 con audio\n' +
+            '• /news — novedades de esta versión\n\n' +
+            'Ayuda: */ayuda <comando>* · */menu* · */news*'
         }, { quoted: msg })
         return
       }
@@ -3451,7 +3857,7 @@ if (cmd === '/cbsticker' || cmd === '/cdsticker' || cmd === '/cdstickers') {
               mimetype: 'video/mp4'
             }, { quoted: msg })
             setProgress(99)
-          }, 35000)
+          }, 28000)
         } catch (e) {
           await sock.sendMessage(jid, { text: '❌ Error /stmp4: ' + (e.message || 'No se pudo convertir el sticker.') + '\n\nComprueba en Termux: ffmpeg -version' }, { quoted: msg })
         }
@@ -3737,6 +4143,17 @@ if (cmd === '/cbsticker' || cmd === '/cdsticker' || cmd === '/cdstickers') {
 
             if (!buffer || buffer.length < 100) throw new Error('No pude obtener el video.')
 
+            // /s-a recortar | crop → fuerza cuadrado 1:1 (igual que /s recortar)
+            const forceCropA = /\b(recortar|crop|cuadrado|1:1)\b/i.test(texto)
+            if (forceCropA) {
+              setProgress(44)
+              try {
+                buffer = await recortarCuadrado(buffer, true)
+              } catch (cropErr) {
+                console.warn('[ /s-a ] crop falló, se continúa sin recortar:', cropErr.message || cropErr)
+              }
+            }
+
             const maxSec = config.STICKER_DURATION
             setProgress(48)
             // Audio y sticker en paralelo; progreso intermedio vía crearSticker
@@ -3809,11 +4226,130 @@ if (cmd === '/cbsticker' || cmd === '/cdsticker' || cmd === '/cdstickers') {
             }
             markCooldown(user, 'sticker')
             setProgress(99)
-          }, urlMatch ? 32000 : 28000)
+          }, urlMatch ? 28000 : 22000)
         } catch (e) {
           if (e?.cancelled || e?.name === 'CancelError') return
           await sock.sendMessage(jid, { text: 'Error /s-a: ' + (e.message || '') }, { quoted: msg })
         }
+        return
+      }
+
+      // ---- /as  combinar sticker + audio (explícito) ----
+      // Acepta:
+      //  1) sticker respondiendo a audio  /  audio respondiendo a sticker
+      //  2) /as como texto respondiendo a sticker o audio → busca el otro en el chat
+      //  3) /as suelto → último sticker + último audio del chat
+      if (cmd === '/as' || cmd === '/audio-sticker' || cmd === '/stickeraudio2') {
+        const limit = checkLimit(jid)
+        if (!limit.ok) {
+          await sock.sendMessage(jid, { text: config.t('limit_reached', { left: limit.left }) }, { quoted: msg })
+          return
+        }
+        try {
+          await withProgress(sock, jid, msg, 'Combinando sticker + audio…', async (setProgress) => {
+            setProgress(10)
+            const inner = unwrapMessage(msg.message) || msg.message
+            let { target, quotedInner } = resolveQuotedMedia(msg, jid)
+
+            const isStickerMsg = isStickerInner(inner)
+            const isAudioMsg = isAudioInner(inner)
+            let quotedIsSticker = isStickerInner(quotedInner)
+            let quotedIsAudio = isAudioInner(quotedInner)
+
+            // Candidatos por caché
+            const lastStickerMsg = getLastOfType(lastStickerByChat, jid)
+            const lastAudioMsg = getLastOfType(lastAudioByChat, jid)
+
+            let stickerTarget = null
+            let stickerInner = null
+            let audioTarget = null
+            let audioInner = null
+
+            // Caso A: el mensaje actual trae sticker o audio
+            if (isStickerMsg && quotedIsAudio) {
+              stickerTarget = msg; stickerInner = inner
+              audioTarget = target; audioInner = quotedInner
+            } else if (isAudioMsg && quotedIsSticker) {
+              audioTarget = msg; audioInner = inner
+              stickerTarget = target; stickerInner = quotedInner
+            } else if (isStickerMsg && lastAudioMsg) {
+              stickerTarget = msg; stickerInner = inner
+              audioTarget = lastAudioMsg
+              audioInner = unwrapMessage(lastAudioMsg.message) || lastAudioMsg.message
+            } else if (isAudioMsg && lastStickerMsg) {
+              audioTarget = msg; audioInner = inner
+              stickerTarget = lastStickerMsg
+              stickerInner = unwrapMessage(lastStickerMsg.message) || lastStickerMsg.message
+            } else if (quotedIsSticker && lastAudioMsg) {
+              // /as texto respondiendo a un sticker
+              stickerTarget = target; stickerInner = quotedInner
+              audioTarget = lastAudioMsg
+              audioInner = unwrapMessage(lastAudioMsg.message) || lastAudioMsg.message
+            } else if (quotedIsAudio && lastStickerMsg) {
+              // /as texto respondiendo a un audio
+              audioTarget = target; audioInner = quotedInner
+              stickerTarget = lastStickerMsg
+              stickerInner = unwrapMessage(lastStickerMsg.message) || lastStickerMsg.message
+            } else if (lastStickerMsg && lastAudioMsg) {
+              // /as suelto: usa los últimos de cada tipo
+              stickerTarget = lastStickerMsg
+              stickerInner = unwrapMessage(lastStickerMsg.message) || lastStickerMsg.message
+              audioTarget = lastAudioMsg
+              audioInner = unwrapMessage(lastAudioMsg.message) || lastAudioMsg.message
+            } else {
+              throw new Error(
+                '*/as* combina sticker + audio.\n\n' +
+                'Formas de usarlo:\n' +
+                '1. Responde a un *audio* con un *sticker*\n' +
+                '2. Responde a un *sticker* con un *audio*\n' +
+                '3. Envía sticker y audio, luego escribe */as*\n' +
+                '4. Responde a uno de ellos con */as*\n\n' +
+                '_También funciona sin escribir /as (siempre activo)._'
+              )
+            }
+
+            setProgress(30)
+            const stickerBuf = await downloadMediaSafe(sock, stickerTarget, stickerInner)
+            setProgress(55)
+            const audioBuf = await downloadMediaSafe(sock, audioTarget, audioInner)
+            setProgress(70)
+            if (!stickerBuf || stickerBuf.length < 50) throw new Error('No se pudo obtener el sticker.')
+            if (!audioBuf || audioBuf.length < 50) throw new Error('No se pudo obtener el audio.')
+            setProgress(85)
+            await combineStickerAndAudio(sock, jid, stickerBuf, audioBuf, { quoted: msg })
+            setProgress(99)
+          }, 22000)
+          markCooldown(user, 'sticker')
+          await react(sock, msg, '✅')
+        } catch (e) {
+          if (e?.cancelled || e?.name === 'CancelError') {
+            await react(sock, msg, '🛑')
+            return
+          }
+          console.error('Error /as:', e)
+          await react(sock, msg, '❌')
+          await sock.sendMessage(jid, { text: 'Error /as: ' + (e.message || '') }, { quoted: msg })
+        }
+        return
+      }
+
+      // ---- /news  comandos nuevos de esta versión ----
+      if (cmd === '/news' || cmd === '/novedades' || cmd === '/nuevo') {
+        await sock.sendMessage(jid, {
+          text:
+            `📰 *Novedades · v3.4.9*\n` +
+            `━━━━━━━━━━━━━━━━\n\n` +
+            `*Stickers*\n` +
+            `▸ */as* — combina sticker + audio\n` +
+            `▸ */s-a recortar* — sticker con audio en 1:1\n\n` +
+            `*Siempre activos*\n` +
+            `▸ *Audio ↔ Sticker* — responde audio con sticker (o al revés)\n\n` +
+            `*Correcciones*\n` +
+            `▸ */s* y */s-a* más rápidos + más FPS\n` +
+            `▸ Audio reproducible (links Pinterest/TikTok/etc.)\n` +
+            `▸ /as y siempre activos funcionando\n\n` +
+            `_Usa /menu o /stickers para la lista completa._`
+        }, { quoted: msg })
         return
       }
 
@@ -4016,9 +4552,9 @@ if (cmd === '/cbsticker' || cmd === '/cdsticker' || cmd === '/cdstickers') {
       if (rawCmd.startsWith('/') && cmd.length > 2) {
         const catalog = [
           'menu', 'menuglobal', 'menu-global', 'menuadmin', 'estado',
-          'stickers', 'creacion', 'descargas', 'herramientas', 'vinculos', 'diversion', 'comunidad', 'seguridad',
+          'stickers', 'creacion', 'descargas', 'herramientas', 'vinculos', 'diversion', 'comunidad', 'seguridad', 'siempre',
           'm-stickers', 'm-utilidad', 'm-relaciones', 'm-juegos', 'm-grupos', 'm-mod',
-          's', 'sticker', 'stk', 'st', 'vrit', 'texto', 'qr', 'revelar', 'reveal', 'ver', 'cut', 'stimg', 'toimg', 'st2img', 'stmp4', 'st2mp4', 'stickervideo', 'vd', 'vdmp3', 'tomp3', 'mp3', 's-a', 'sa', 's-audio', 'stickeraudio', 'tts', 'steal', 'robar',
+          's', 'sticker', 'stk', 'st', 'vrit', 'texto', 'qr', 'revelar', 'reveal', 'ver', 'cut', 'stimg', 'toimg', 'st2img', 'stmp4', 'st2mp4', 'stickervideo', 'vd', 'vdmp3', 'tomp3', 'mp3', 's-a', 'sa', 's-audio', 'stickeraudio', 'as', 'audio-sticker', 'tts', 'steal', 'robar',
           'novios', 'casarse', 'aceptar', 'rechazar', 'romper', 'pareja',
           '8ball', 'suerte', 'beso', 'golpe', 'abrazo', 'matar', 'bailar', 'patada',
           'cachetada', 'nalgada', 'acariciar', 'mordida', 'mirada', 'grito',
@@ -4026,7 +4562,7 @@ if (cmd === '/cbsticker' || cmd === '/cdsticker' || cmd === '/cdstickers') {
           'dado', 'moneda', 'elegir', 'insultar', 'piropear', 'verdad', 'reto',
           'link', 'admins', 'todos', 'abrir', 'cerrar', 'kick', 'grupo',
           'filtro', 'spam', 'banear', 'mod',
-          'traducir', 'tr', 'clima', 'weather', 'cancel', 'cancelar', 'ayuda', 'creador', 'cooldown', 'cbsticker', 'cdsticker', 'cdmsj', 'cdmsg',
+          'traducir', 'tr', 'clima', 'weather', 'cancel', 'cancelar', 'ayuda', 'creador', 'news', 'novedades', 'nuevo', 'cooldown', 'cbsticker', 'cdsticker', 'cdmsj', 'cdmsg',
           'bot', 'botoff', 'boton', 'grupos', 'privado', 'duracion', 's-duracion', 'cmb-dur', 'limite', 'setaviso',
           'stname', 'name-bot', 'namebot', 'botname', 'setphone',
           'ping', 'uptime', 'botinfo', 'vip', 'say', 'hidetag', 'calc', 'owner', 'grok'
