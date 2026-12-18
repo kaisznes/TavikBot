@@ -182,20 +182,77 @@ function installEncode(proto) {
   }
 }
 
+/** Waveform simple (64 barras 0-100) que WhatsApp espera en stickers con sonido. */
+function buildWaveform(audioBuf, bars = 64) {
+  const out = new Uint8Array(bars);
+  if (!audioBuf || !audioBuf.length) {
+    for (let i = 0; i < bars; i++) out[i] = 20 + (i % 50);
+    return out;
+  }
+  const step = Math.max(1, Math.floor(audioBuf.length / bars));
+  for (let i = 0; i < bars; i++) {
+    let peak = 0;
+    const start = i * step;
+    const end = Math.min(audioBuf.length, start + step);
+    for (let j = start; j < end; j += 8) {
+      const v = audioBuf[j] || 0;
+      if (v > peak) peak = v;
+    }
+    out[i] = Math.max(5, Math.min(100, Math.floor((peak / 255) * 100)));
+  }
+  return out;
+}
+
 async function sendSoundSticker(sock, jid, { sticker, audio, seconds, waveform }, options = {}) {
   const { generateWAMessageContent, generateWAMessageFromContent, prepareWAMessageMedia } = await loadBaileys();
   const upload = sock.waUploadToServer;
   const image = new Image();
   await image.load(sticker);
 
-  const [stickerContent, { audioMessage }] = await Promise.all([
-    generateWAMessageContent({ sticker, width: image.width, height: image.height, isAnimated: image.hasAnim }, { upload }),
-    prepareWAMessageMedia({ audio, mimetype: 'audio/ogg; codecs=opus' }, { upload }),
-  ]);
-  if (seconds) audioMessage.seconds = Math.round(seconds);
-  if (waveform) audioMessage.waveform = waveform;
+  const audioBuf = Buffer.isBuffer(audio) ? audio : Buffer.from(audio || []);
+  if (audioBuf.length < 200) {
+    throw new Error('Audio vacío o demasiado corto para sticker con sonido');
+  }
+  // Cabecera OGG obligatoria
+  if (audioBuf.subarray(0, 4).toString() !== 'OggS') {
+    throw new Error('El audio no es OGG/Opus válido');
+  }
 
-  const built = generateWAMessageFromContent(jid, stickerContent, {
+  // Subir desde archivo temporal: Baileys maneja mejor el mimetype así
+  const tmpOgg = path.join(require('os').tmpdir(), `snd_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.ogg`);
+  fs.writeFileSync(tmpOgg, audioBuf);
+
+  let prepared;
+  try {
+    const [stickerContent, prep] = await Promise.all([
+      generateWAMessageContent(
+        { sticker, width: image.width, height: image.height, isAnimated: !!image.hasAnim },
+        { upload }
+      ),
+      prepareWAMessageMedia(
+        { audio: { url: tmpOgg }, mimetype: 'audio/ogg; codecs=opus', ptt: false },
+        { upload }
+      ),
+    ]);
+    prepared = { stickerContent, prep };
+  } finally {
+    try { fs.unlinkSync(tmpOgg); } catch (_) {}
+  }
+
+  const audioMessage = prepared.prep.audioMessage || prepared.prep;
+  if (!audioMessage || !audioMessage.mediaKey) {
+    throw new Error('No se pudo subir el audio del sticker');
+  }
+
+  const secs = Math.max(1, Math.min(30, Math.round(Number(seconds) || 1)));
+  audioMessage.seconds = secs;
+  audioMessage.ptt = false;
+  audioMessage.mimetype = 'audio/ogg; codecs=opus';
+  // Waveform como Buffer (WhatsApp lo espera así)
+  const wave = waveform || buildWaveform(audioBuf);
+  audioMessage.waveform = Buffer.isBuffer(wave) ? wave : Buffer.from(wave);
+
+  const built = generateWAMessageFromContent(jid, prepared.stickerContent, {
     userJid: sock.user?.id,
     quoted: options.quoted,
   });
