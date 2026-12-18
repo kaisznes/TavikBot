@@ -92,10 +92,24 @@ Funciona con stickers estáticos y animados (exporta el primer frame).`,
 
 Uso: *responde* a un sticker con /stmp4.
 Si el sticker tenía audio, intenta incluirlo.
+Más rápido en v3.4.5: duración natural, sin bucles.
 Alias: /st2mp4 · /stickervideo`,
 
+  as: `*/as* — Combina un sticker con un audio.
 
+Uso:
+1. Responde a un *audio* enviando un *sticker* (con o sin /as)
+2. Responde a un *sticker* enviando un *audio*
 
+Si el audio dura más que el sticker, se recorta al largo del sticker.
+También es un *comando siempre activo*: no hace falta escribir /as.
+
+Alias: /audio-sticker`,
+
+  news: `*/news* — Muestra los comandos nuevos de esta versión.
+
+Lista solo lo añadido recientemente, por categoría.
+Alias: /novedades · /nuevo`,
 
 
   vd: `*/vd <link>* — Descarga video o imagen desde un enlace.
@@ -115,7 +129,7 @@ Uso:
 3. /s-a <link> (TikTok, Facebook, Pinterest…)
 
 Si la subida nativa falla o tarda demasiado, el bot envía el sticker y el audio por separado.
-Usa /cancel respondiendo al progreso para abortar.`,
+También: */s-a recortar* (o crop / 1:1) fuerza el video a cuadrado antes del sticker.\n\nUsa /cancel respondiendo al progreso para abortar.`,
 
   novios: `*/novios @usuario* — Forma pareja al instante (sin confirmación).
 
