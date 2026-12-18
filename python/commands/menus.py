@@ -37,6 +37,8 @@ CATEGORIES = {
 {_line('*/s* · */stk* · */st*', 'imagen/video → sticker')}
 {_line('*/s recortar*', 'sticker forzado 1:1')}
 {_line('*/s-a* · */sa*', 'sticker animado con audio')}
+{_line('*/s-a recortar*', 'sticker con audio 1:1')}
+{_line('*/as*', 'combina sticker + audio')}
 {_line('*/steal* · */robar*', 'roba sticker (pack del bot)')}
 {_line('*/vrit* · */texto* <texto>', 'sticker de texto')}
 {_line('*/qr* <texto>', 'codigo QR como sticker')}
@@ -44,7 +46,7 @@ CATEGORIES = {
 {_line('*/stimg* · */toimg*', 'sticker → imagen PNG')}
 {_line('*/stmp4* · */st2mp4*', 'sticker → video MP4')}
 
-Detalle: */ayuda s*""",
+Detalle: */ayuda s* · Novedades: */news*""",
 
     "descargas": f"""{_h('DESCARGAS')}
 
@@ -67,11 +69,24 @@ Detalle: */ayuda s*""",
 {_line('*/ayuda* <comando>', 'guia de un comando')}
 {_line('*/creador*', 'info del dueno')}
 {_line('*/version* · */ver*', 'version y novedades')}
+{_line('*/news*', 'comandos nuevos de esta version')}
 {_line('*/menu*', 'menu por categorias')}
 {_line('*/menu-global* · */menug*', 'lista completa')}
 {_line('*/estado* · */status*', 'estado del bot')}
 
 Idiomas: es · en · pt · fr · it · de · ja · ko · zh""",
+
+    "siempre": f"""{_h('SIEMPRE ACTIVOS')}
+
+Comandos que funcionan *sin escribir* /comando:
+
+{_line('Audio ↔ Sticker', 'responde un audio con un sticker')}
+{_line('(o al reves)', 'responde un sticker con un audio')}
+
+Se combinan en un sticker con sonido.
+Si el audio dura mas que el sticker, se recorta.
+
+Tambien puedes usar */as* de forma explicita.""",
 
     "vinculos": f"""{_h('VINCULOS')}
 
@@ -188,13 +203,15 @@ def get_menu(kind, category="", bot_name="TAVIK BOT"):
 {_line('*/diversion*', 'juegos y acciones')}
 {_line('*/comunidad*', 'grupos')}
 {_line('*/seguridad*', 'moderacion')}
+{_line('*/siempre*', 'comandos siempre activos')}
 
 ──────────────
 {_line('*/menu-global* · */menug*', 'lista completa')}
 {_line('*/menu-admin*', 'solo dueno')}
 {_line('*/estado*', 'estado del bot')}
+{_line('*/news*', 'novedades de esta version')}
 
-v3.4.4
+v3.4.6
 Ayuda: */ayuda <comando>*"""
 
     if kind == "category":
@@ -203,6 +220,9 @@ Ayuda: */ayuda <comando>*"""
             "creación": "stickers",
             "downloads": "descargas",
             "download": "descargas",
+            "siempreactivos": "siempre",
+            "activos": "siempre",
+            "always": "siempre",
         }
         cat = aliases.get(category, category)
         return CATEGORIES.get(cat, "Categoria no encontrada. Usa */menu*.")
@@ -216,12 +236,17 @@ Ayuda: */ayuda <comando>*"""
 {_line('*/s* · */stk* · */st*', 'imagen/video → sticker')}
 {_line('*/s recortar*', 'sticker forzado 1:1')}
 {_line('*/s-a* · */sa*', 'sticker animado con audio')}
+{_line('*/s-a recortar*', 'sticker con audio 1:1')}
+{_line('*/as*', 'combina sticker + audio')}
 {_line('*/steal* · */robar*', 'roba sticker (pack del bot)')}
 {_line('*/vrit* · */texto* <texto>', 'sticker de texto')}
 {_line('*/qr* <texto>', 'codigo QR como sticker')}
 {_line('*/cut*', 'recorte cuadrado 1:1')}
 {_line('*/stimg* · */toimg*', 'sticker → imagen PNG')}
 {_line('*/stmp4* · */st2mp4*', 'sticker → video MP4')}
+
+{_h('SIEMPRE ACTIVOS')}
+{_line('Audio ↔ Sticker', 'responde audio con sticker (o al revés) sin /comando')}
 
 {_h('DESCARGAS')}
 {_line('*/tk* <link>', 'TikTok')}
@@ -242,6 +267,7 @@ Ayuda: */ayuda <comando>*"""
 {_line('*/ayuda* <comando>', 'guia de un comando')}
 {_line('*/creador*', 'info del dueno')}
 {_line('*/version* · */ver*', 'version y novedades')}
+{_line('*/news*', 'comandos nuevos de esta version')}
 {_line('*/menu*', 'menu por categorias')}
 {_line('*/menu-global* · */menug*', 'esta lista completa')}
 {_line('*/estado* · */status*', 'estado del bot')}
